@@ -51,7 +51,7 @@ Payload      { senderSignPub[32], senderName, text?, ackOf?[16], audio? }   (ins
 
 | kind | meaning |
 |---|---|
-| 1 | TEXT |
+| 1 | TEXT — a `text` body starting with `"🎙 "` (U+1F399, space) is a push-to-talk burst transcribed on the sender's phone; readers may strip the prefix and show a mic glyph, nothing else differs on the wire |
 | 2 | ACK — `ackOf` names the delivered bundle; only the real recipient can produce it |
 | 3 | VOICE_NOTE (reserved) |
 

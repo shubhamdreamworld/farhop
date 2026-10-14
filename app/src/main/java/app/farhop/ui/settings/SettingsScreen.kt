@@ -23,15 +23,18 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.farhop.BuildConfig
+import app.farhop.audio.Transcriber
 import app.farhop.security.KeystoreWrap
 import app.farhop.ui.MeshUiState
 import app.farhop.ui.MeshViewModel
@@ -45,6 +48,8 @@ import app.farhop.ui.components.formatBytes
 import app.farhop.ui.contact.MyCodeSheet
 import app.farhop.ui.theme.farhop
 import app.farhop.util.groupedFingerprint
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
@@ -115,6 +120,9 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
                 }
             }
 
+            SectionLabel("Voice", Modifier.padding(top = 12.dp))
+            VoiceCard(vm, s.voiceTextLanguage)
+
             SectionLabel("Privacy", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 Column {
@@ -148,6 +156,138 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
         )
     }
 }
+
+/**
+ * Voice-to-text language plus an honest status pill. The support query runs
+ * against the system recogniser, so it is re-run whenever the language changes
+ * or the user asks for a model download.
+ */
+@Composable
+private fun VoiceCard(vm: MeshViewModel, languageSetting: String) {
+    val m = MaterialTheme.farhop
+    val scope = rememberCoroutineScope()
+    val language = remember(languageSetting) { Transcriber.resolveLanguage(languageSetting) }
+    var support by remember { mutableStateOf<Transcriber.Support?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
+    LaunchedEffect(language, refresh) {
+        support = null
+        support = vm.transcriber.support(language)
+    }
+
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().clickable { picking = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Voice-to-text language", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (languageSetting.isBlank()) "Device default · ${languageLabel(language)}" else languageLabel(language),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = m.textMuted,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("Change", style = MaterialTheme.typography.labelLarge, color = m.signal)
+            }
+            Hairline()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val sup = support
+                val (label, color) = when (sup?.status) {
+                    null -> "Checking offline recognition…" to m.textMuted
+                    Transcriber.Status.INSTALLED -> "Offline recognition available" to m.signal
+                    Transcriber.Status.DOWNLOADABLE -> "Offline recognition · language pack needed" to m.queued
+                    Transcriber.Status.LANGUAGE_UNSUPPORTED -> "Offline recognition · ${languageLabel(language)} not supported" to m.danger
+                    Transcriber.Status.NEEDS_ANDROID_13 -> "Offline recognition needs Android 13+" to m.danger
+                    Transcriber.Status.NOT_ON_THIS_PHONE -> "Offline recognition not on this phone" to m.danger
+                    Transcriber.Status.UNKNOWN -> "Offline recognition · status unknown" to m.textMuted
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(label, color)
+                    if (sup?.status == Transcriber.Status.DOWNLOADABLE) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                vm.transcriber.downloadModel(language)
+                                refresh++
+                            }
+                        }) { Text("Download", color = m.signal) }
+                    }
+                }
+                Text(
+                    "When a contact is out of range, a push-to-talk burst is turned into text by Android's on-device recogniser and sent as a message. " +
+                        "Nothing is uploaded; the audio never leaves this phone. Needs Android 13 or newer and a phone that ships on-device speech recognition (Pixels and most phones with Google speech services do).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = m.textMuted,
+                )
+            }
+        }
+    }
+
+    if (picking) {
+        LanguageDialog(
+            current = languageSetting,
+            offered = support?.supported.orEmpty(),
+            installed = support?.installed.orEmpty(),
+            onPick = { vm.setVoiceTextLanguage(it); picking = false },
+            onDismiss = { picking = false },
+        )
+    }
+}
+
+@Composable
+private fun LanguageDialog(current: String, offered: List<String>, installed: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val m = MaterialTheme.farhop
+    var custom by remember { mutableStateOf(if (current.isNotBlank() && current !in offered) current else "") }
+    // What the recogniser reports, else a short list of common tags so the row is never empty.
+    val choices = remember(offered) { if (offered.isNotEmpty()) offered.sorted() else COMMON_LANGUAGES }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Voice-to-text language") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LanguageRow("Device default", Locale.getDefault().toLanguageTag(), selected = current.isBlank()) { onPick("") }
+                for (tag in choices) {
+                    LanguageRow(languageLabel(tag), if (tag in installed) "$tag · installed" else tag, selected = tag.equals(current, ignoreCase = true)) { onPick(tag) }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = custom,
+                    onValueChange = { if (it.length <= 35) custom = it },
+                    singleLine = true,
+                    label = { Text("Other (BCP-47 tag, e.g. hi-IN)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (custom.isNotBlank()) onPick(custom.trim()) else onDismiss() }) { Text(if (custom.isNotBlank()) "Use ${custom.trim()}" else "Done", color = m.signal) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun LanguageRow(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
+    val m = MaterialTheme.farhop
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (selected) m.signal else MaterialTheme.colorScheme.onSurface)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+        }
+        if (selected) Text("✓", color = m.signal)
+    }
+}
+
+private fun languageLabel(tag: String): String {
+    val l = Locale.forLanguageTag(tag)
+    val name = l.getDisplayName(Locale.getDefault())
+    return if (name.isBlank() || name == tag) tag else name
+}
+
+private val COMMON_LANGUAGES = listOf(
+    "en-US", "en-IN", "en-GB", "hi-IN", "bn-IN", "ta-IN", "te-IN", "mr-IN",
+    "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ru-RU", "ja-JP", "ko-KR", "zh-CN", "id-ID", "ar",
+)
 
 @Composable
 private fun ToggleRow(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {

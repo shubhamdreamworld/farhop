@@ -8,14 +8,14 @@ knows which radio is in use; nothing below the engine knows what a message is.
 │ UI (Compose)          Chats · Chat · Nearby · Talk · Contact · Settings
 ├──────────────────────────────────────────────────────────────┤
 │ MessagesRepository    read side: decrypts bodies, joins conversations
-│ PttEngine             AudioRecord → 20 ms frames → engine.sendVoice
+│ PttEngine             AudioRecord → 20 ms frames → engine.sendVoice (or → Transcriber → engine.sendText)
 ├──────────────────────────────────────────────────────────────┤
 │ MeshEngine            links, LinkAuth, bundle store, routing, acks, voice frames
 ├──────────────────────────────────────────────────────────────┤
 │ Transport             start/stop · connect · send(bytes) · events
 │   └ NearbyTransport   Google Nearby Connections, Strategy.P2P_CLUSTER
 ├──────────────────────────────────────────────────────────────┤
-│ Android               Bluetooth · BLE · Wi-Fi · Keystore · Room · AudioRecord/Track
+│ Android               Bluetooth · BLE · Wi-Fi · Keystore · Room · AudioRecord/Track · SpeechRecognizer
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -70,6 +70,25 @@ started, else `PcmCodec`) and calls `engine.sendVoice`, which AEAD-seals each pa
 with the link's voice key and a (talkId, seq) nonce. The receiver verifies, enforces
 increasing seq per talk burst, decodes (Opus comes out at 48 kHz) and streams to
 `AudioTrack`. A receiver without an Opus decoder drops the burst and logs once.
+
+**Voice when out of range** → audio is far too large to relay (a 10 s Opus burst is
+~30 KB against the 24 KB bundle cap, and relays would carry it blind), so the burst
+becomes text instead. `PttEngine` keeps the first 60 s of every burst's PCM
+(`BurstBuffer`, `lastBurst`). For a contact with no authenticated link the Talk screen
+calls `startRecording(contactId)`: capture only, no frames sent, and on release
+`sendLastBurstAsText()` runs. After a live burst the same call is behind the
+"Send as message" chip. `Transcriber` wraps Android's on-device
+`SpeechRecognizer` (API 33+: `createOnDeviceSpeechRecognizer`, `EXTRA_PREFER_OFFLINE`,
+PCM pushed through a `ParcelFileDescriptor` pipe via `EXTRA_AUDIO_SOURCE`, all
+recogniser calls on the main thread) and returns the best hypothesis, `""` for
+silence, or `null` when recognition is unavailable or failed. The transcript goes out
+as a normal TEXT bundle whose body starts with `VoiceText.PREFIX` ("🎙 "), so old
+builds display it unchanged and new builds draw a mic glyph. On API 29–32 the
+`EXTRA_AUDIO_SOURCE` path does not exist, so `Transcriber.available()` is false and
+the Talk screen says so instead of recording. The language comes from
+`MeshSettings.voiceTextLanguage` (BCP-47, "" = device locale);
+`Transcriber.support()` asks the recogniser whether that language is installed,
+downloadable or unsupported, which Settings → Voice shows as a pill.
 
 ## Routing policy (v1)
 

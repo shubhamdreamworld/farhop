@@ -3,6 +3,7 @@ package app.farhop.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.farhop.AppContainer
+import app.farhop.audio.Transcriber
 import app.farhop.data.MeshSettings
 import app.farhop.identity.LocalIdentity
 import app.farhop.mesh.LinkInfo
@@ -78,6 +79,10 @@ class MeshViewModel(private val c: AppContainer) : ViewModel() {
     fun setTtlHours(v: Int) = viewModelScope.launch { c.settings.setTtlHours(v) }
     fun setMaxHops(v: Int) = viewModelScope.launch { c.settings.setMaxHops(v) }
     fun setQuotaMb(v: Int) = viewModelScope.launch { c.settings.setStorageQuotaMb(v) }
+    fun setVoiceTextLanguage(v: String) = viewModelScope.launch { c.settings.setVoiceTextLanguage(v) }
 
     fun keystoreLevel() = c.identityKeystore.securityLevel()
+
+    /** On-device speech-to-text, for the Settings status row. */
+    val transcriber: Transcriber get() = c.transcriber
 }

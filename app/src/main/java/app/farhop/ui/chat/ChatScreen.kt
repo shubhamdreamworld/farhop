@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.farhop.AppContainer
 import app.farhop.data.Message
 import app.farhop.data.db.MessageState
+import app.farhop.protocol.VoiceText
 import app.farhop.ui.MeshUiState
 import app.farhop.ui.components.Avatar
 import app.farhop.ui.components.DeliveryGlyph
@@ -225,7 +227,21 @@ private fun Bubble(msg: Message, grouped: Boolean) {
                 .background(if (msg.outgoing) m.bubbleOut else m.bubbleIn)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            if (VoiceText.isVoice(msg.body)) {
+                // A push-to-talk burst that was transcribed on the sender's phone.
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        Icons.Rounded.Mic,
+                        contentDescription = "Spoken message",
+                        tint = m.signal,
+                        modifier = Modifier.padding(top = 4.dp).size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(VoiceText.strip(msg.body), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+            } else {
+                Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End)) {
                 Text(formatTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = m.textFaint)

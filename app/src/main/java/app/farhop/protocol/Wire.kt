@@ -69,6 +69,19 @@ object BundleKind {
     const val VOICE_NOTE = 3
 }
 
+/**
+ * A push-to-talk burst that was transcribed on the sender's phone and sent as
+ * an ordinary [BundleKind.TEXT] bundle. The body carries this prefix so a build
+ * that knows nothing about it still shows something sensible; newer builds strip
+ * it and draw a microphone glyph instead.
+ */
+object VoiceText {
+    const val PREFIX = "🎙 " // "🎙 "
+    fun isVoice(body: String): Boolean = body.startsWith(PREFIX)
+    fun strip(body: String): String = if (isVoice(body)) body.substring(PREFIX.length) else body
+    fun wrap(transcript: String): String = PREFIX + transcript.trim()
+}
+
 @Serializable
 class Frame(
     val v: Int = Wire.VERSION,

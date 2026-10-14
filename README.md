@@ -33,13 +33,36 @@ other Farhop phones until it meets its recipient.
 - **Push-to-talk** — half-duplex, Opus (~24 kbps via the platform MediaCodec, no NDK) when
   both phones support it, PCM16 @ 16 kHz otherwise; 20 ms frames, each encrypted and
   sequence-checked with a per-link voice key.
+- **Voice-to-text when out of range** — pick a contact with no direct link, hold to
+  speak (up to 60 s) and the burst is transcribed *on your phone* by Android's own
+  on-device recogniser, then sent as an ordinary encrypted text bundle ("🎙 …") that
+  rides the mesh like any message. After a live burst, "Send as message" does the same
+  on demand. No cloud API, no bundled model, nothing uploaded. See the support note below.
 - **Privacy defaults** — private notifications, no backups, no location, optional
   screenshot blocking, encrypted message bodies at rest.
+
+### Offline voice-to-text: which phones
+
+Farhop does not ship a speech model. It uses `android.speech.SpeechRecognizer`'s
+on-device recogniser with `EXTRA_PREFER_OFFLINE`, feeding it the captured PCM over a
+pipe (`RecognizerIntent.EXTRA_AUDIO_SOURCE`). That means:
+
+| Android | Status |
+|---|---|
+| 10–12 (API 29–32) | **Not available.** Captured audio cannot be fed to the recogniser (the audio-source extra is API 33+). Out-of-range contacts can still be messaged by typing. |
+| 13+ (API 33+) | Works when the phone has an on-device recogniser (`SpeechRecognizer.isOnDeviceRecognitionAvailable`). Pixels and most phones with Google's "Speech Services" have one; the language pack may need a one-time download (Settings → Voice → Download). Phones without Google services, and some vendor builds, report "not on this phone". |
+
+Settings → Voice shows the real status for the chosen language ("Voice-to-text
+language", default: device locale). Recognition quality and language coverage are
+whatever the phone's recogniser provides; the transcript is never edited by Farhop.
+Verified so far on the build/test side only; it has not yet been exercised on a
+physical Android 13+ phone.
 
 ## What is deliberately not here yet
 
 - Double-Ratchet forward secrecy for bundles (see `docs/security.md`)
-- Group chat, voice notes over DTN, background relaying with the app closed
+- Group chat, voice notes (audio) over DTN, background relaying with the app closed
+- A bundled speech model (whisper.cpp or similar) for phones without on-device recognition
 - Raw Wi-Fi Direct / RFCOMM transports (the `Transport` interface is ready for them)
 
 ## Build
@@ -61,7 +84,7 @@ app/src/main/java/app/farhop/
 ├── protocol/    CBOR wire types, bundle sealing/opening
 ├── transport/   Transport interface, NearbyTransport
 ├── mesh/        MeshEngine (links, auth, DTN routing, voice frames), LinkAuth
-├── audio/       PttEngine (capture, playback, jitter buffer)
+├── audio/       PttEngine (capture, playback, jitter buffer), codecs, Transcriber (on-device STT)
 ├── data/        Room entities/DAOs, settings, read-side repository
 ├── service/     foreground MeshService
 └── ui/          Compose screens, theme, components

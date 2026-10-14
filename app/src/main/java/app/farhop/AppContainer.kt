@@ -2,6 +2,7 @@ package app.farhop
 
 import android.content.Context
 import app.farhop.audio.PttEngine
+import app.farhop.audio.Transcriber
 import app.farhop.data.MessagesRepository
 import app.farhop.data.SettingsRepository
 import app.farhop.data.db.MeshDatabase
@@ -30,6 +31,7 @@ class AppContainer(context: Context) {
     val db by lazy { MeshDatabase.build(app) }
     val transport by lazy { NearbyTransport(app, scope) }
     val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, storageKeystore, localCaps = PttEngine.localCaps()) }
-    val ptt by lazy { PttEngine(app, scope, engine) }
+    val transcriber by lazy { Transcriber(app, settings) }
+    val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
     val messages by lazy { MessagesRepository(db, storageKeystore, engine) }
 }

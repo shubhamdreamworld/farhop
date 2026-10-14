@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -24,6 +25,8 @@ data class MeshSettings(
     val maxHops: Int = 8,
     val storageQuotaMb: Int = 64,
     val onboarded: Boolean = false,
+    /** BCP-47 tag for on-device voice-to-text, or "" for the device locale. */
+    val voiceTextLanguage: String = "",
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -39,6 +42,7 @@ class SettingsRepository(private val context: Context) {
         val hops = intPreferencesKey("max_hops")
         val quota = intPreferencesKey("storage_quota_mb")
         val onboarded = booleanPreferencesKey("onboarded")
+        val voiceLang = stringPreferencesKey("voice_text_language")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -52,6 +56,7 @@ class SettingsRepository(private val context: Context) {
             maxHops = p[K.hops] ?: d.maxHops,
             storageQuotaMb = p[K.quota] ?: d.storageQuotaMb,
             onboarded = p[K.onboarded] ?: d.onboarded,
+            voiceTextLanguage = p[K.voiceLang] ?: d.voiceTextLanguage,
         )
     }
 
@@ -65,4 +70,5 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMaxHops(v: Int) = context.store.edit { it[K.hops] = v.coerceIn(0, 16) }
     suspend fun setStorageQuotaMb(v: Int) = context.store.edit { it[K.quota] = v.coerceIn(8, 1024) }
     suspend fun setOnboarded(v: Boolean) = context.store.edit { it[K.onboarded] = v }
+    suspend fun setVoiceTextLanguage(v: String) = context.store.edit { it[K.voiceLang] = v.trim().take(35) }
 }

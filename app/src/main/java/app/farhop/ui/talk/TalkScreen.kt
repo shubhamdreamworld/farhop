@@ -2,6 +2,7 @@ package app.farhop.ui.talk
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.SettingsVoice
@@ -37,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.farhop.AppContainer
 import app.farhop.audio.PttEngine
+import app.farhop.audio.Transcriber
 import app.farhop.ui.MeshUiState
 import app.farhop.ui.Permissions
 import app.farhop.ui.components.Avatar
@@ -61,32 +65,60 @@ import app.farhop.ui.components.EmptyState
 import app.farhop.ui.components.MeshHeader
 import app.farhop.ui.components.SignalRings
 import app.farhop.ui.theme.farhop
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+/**
+ * Push-to-talk. A contact with a direct link gets live voice; one that is out
+ * of range gets the burst transcribed on this phone and sent as a text bundle
+ * through the mesh (see [PttEngine.startRecording]). After a live burst the
+ * same transcript can be sent on demand with "Send as message".
+ */
 @Composable
 fun TalkScreen(container: AppContainer, state: MeshUiState) {
     val ptt = container.ptt
     val pttState by ptt.state.collectAsStateWithLifecycle()
+    val lastBurst by ptt.lastBurst.collectAsStateWithLifecycle()
+    val transcribing by ptt.transcribing.collectAsStateWithLifecycle()
     val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     val links = state.authenticatedLinks
+    val voiceToText = remember { ptt.voiceToTextAvailable() }
+
+    // Everyone we can talk to: linked contacts first, then the rest by recency. Blocked contacts stay out.
+    val entries = remember(contacts, links) {
+        val linked = links.mapNotNull { it.nodeId }.toSet()
+        contacts.filter { !it.blocked }.sortedWith(compareByDescending<app.farhop.data.db.ContactEntity> { it.nodeId in linked }.thenByDescending { it.lastSeenAt })
+    }
     var selected by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(links) {
-        if (selected == null || links.none { it.endpointId == selected }) selected = links.firstOrNull()?.endpointId
+    LaunchedEffect(entries) {
+        if (selected == null || entries.none { it.nodeId == selected }) selected = entries.firstOrNull()?.nodeId
     }
     var micOk by remember { mutableStateOf(Permissions.micGranted(context)) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { micOk = Permissions.micGranted(context) }
 
+    // Outcome of the last voice-to-text attempt, shown for a few seconds.
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { ptt.notices.collect { notice = it } }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(5_000)
+            notice = null
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         MeshHeader(title = "Talk", state = state, subtitle = "Half-duplex push-to-talk · encrypted per frame")
 
-        if (links.isEmpty()) {
+        if (entries.isEmpty()) {
             EmptyState(
                 icon = Icons.Rounded.SettingsVoice,
-                title = "No one in range",
-                body = "Push-to-talk needs a direct link. When another Farhop phone links with you, pick them here and hold to speak.",
+                title = "No one to talk to yet",
+                body = "Link with another Farhop phone once. From then on you can hold to talk when they are in range, and your words travel as a text message when they are not.",
                 modifier = Modifier.weight(1f),
             )
             return@Column
@@ -94,29 +126,36 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
 
         // Peer picker
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(links, key = { it.endpointId }) { link ->
-                val c = contacts.firstOrNull { it.nodeId == link.nodeId }
-                val isSel = link.endpointId == selected
+            items(entries, key = { it.nodeId }) { c ->
+                val isSel = c.nodeId == selected
+                val live = links.any { it.nodeId == c.nodeId }
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (isSel) m.signal.copy(alpha = 0.16f) else m.surface2)
                         .border(1.dp, if (isSel) m.signal else m.line, RoundedCornerShape(999.dp))
-                        .clickable { selected = link.endpointId }
+                        .clickable { selected = c.nodeId }
                         .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(name = c?.name ?: link.peerName ?: "?", hue = c?.hue ?: 180f, size = 30.dp, verified = c?.verified == true)
+                    Avatar(name = c.name, hue = c.hue, size = 30.dp, verified = c.verified, live = live)
                     Spacer(Modifier.width(8.dp))
-                    Text(c?.name ?: link.peerName ?: "Unknown", style = MaterialTheme.typography.labelLarge, color = if (isSel) m.signal else MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        c.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSel) m.signal else if (live) MaterialTheme.colorScheme.onSurface else m.textMuted,
+                    )
                 }
             }
         }
 
-        val target = links.firstOrNull { it.endpointId == selected }
-        val targetContact = contacts.firstOrNull { it.nodeId == target?.nodeId }
+        val targetContact = entries.firstOrNull { it.nodeId == selected }
+        val targetLink = links.firstOrNull { it.nodeId == selected }
+        val targetName = targetContact?.name ?: "…"
         val receivingFrom = pttState.peerEndpointId?.let { ep -> links.firstOrNull { it.endpointId == ep } }
         val receivingContact = contacts.firstOrNull { it.nodeId == receivingFrom?.nodeId }
+        // Out of range and nothing on this phone can turn speech into text: say so instead of recording into the void.
+        val canRecordForText = targetLink != null || voiceToText
 
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
@@ -124,26 +163,33 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
             verticalArrangement = Arrangement.Center,
         ) {
             val mode = pttState.mode
-            val caption = when (mode) {
-                PttEngine.Mode.TALKING -> "Transmitting to ${targetContact?.name ?: target?.peerName ?: "…"}"
-                PttEngine.Mode.RECEIVING -> "${receivingContact?.name ?: receivingFrom?.peerName ?: "Someone"} is talking"
-                PttEngine.Mode.IDLE -> if (micOk) "Hold to talk to ${targetContact?.name ?: target?.peerName ?: "…"}" else "Microphone permission needed"
+            val caption = when {
+                mode == PttEngine.Mode.TALKING -> "Transmitting to $targetName"
+                mode == PttEngine.Mode.RECORDING -> "Recording for $targetName"
+                mode == PttEngine.Mode.RECEIVING -> "${receivingContact?.name ?: receivingFrom?.peerName ?: "Someone"} is talking"
+                transcribing -> "Turning speech into text…"
+                !micOk -> "Microphone permission needed"
+                targetLink != null -> "Hold to talk to $targetName"
+                canRecordForText -> "Hold to speak · sent to $targetName as text"
+                else -> "$targetName is out of range"
             }
             val accent = when (mode) {
                 PttEngine.Mode.TALKING -> m.signal
+                PttEngine.Mode.RECORDING -> m.queued
                 PttEngine.Mode.RECEIVING -> m.verified
-                PttEngine.Mode.IDLE -> m.textMuted
+                PttEngine.Mode.IDLE -> if (transcribing) m.queued else m.textMuted
             }
 
             val level by animateFloatAsState(pttState.level, animationSpec = spring(stiffness = 600f), label = "level")
-            val pressScale by animateFloatAsState(if (mode == PttEngine.Mode.TALKING) 1.08f else 1f, animationSpec = spring(dampingRatio = 0.6f), label = "press")
+            val pressed = mode == PttEngine.Mode.TALKING || mode == PttEngine.Mode.RECORDING
+            val pressScale by animateFloatAsState(if (pressed) 1.08f else 1f, animationSpec = spring(dampingRatio = 0.6f), label = "press")
 
             Box(Modifier.size(300.dp), contentAlignment = Alignment.Center) {
                 SignalRings(
                     Modifier.size(300.dp).scale(1f + level * 0.08f),
                     color = accent,
                     rings = 3,
-                    active = mode != PttEngine.Mode.IDLE,
+                    active = mode != PttEngine.Mode.IDLE || transcribing,
                 )
                 // Level halo
                 Box(
@@ -160,21 +206,24 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                         .background(
                             when (mode) {
                                 PttEngine.Mode.TALKING -> Brush.radialGradient(listOf(Color(0xFF7CF2DD), m.signal))
+                                PttEngine.Mode.RECORDING -> Brush.radialGradient(listOf(m.queued.copy(alpha = 0.95f), m.queued.copy(alpha = 0.6f)))
                                 PttEngine.Mode.RECEIVING -> Brush.radialGradient(listOf(m.verified.copy(alpha = 0.9f), m.verified.copy(alpha = 0.55f)))
                                 PttEngine.Mode.IDLE -> Brush.radialGradient(listOf(m.surface4, m.surface3))
                             },
                         )
                         .border(2.dp, if (mode == PttEngine.Mode.IDLE) m.line else Color.White.copy(alpha = 0.35f), CircleShape)
-                        .pointerInput(target?.endpointId, micOk) {
+                        .pointerInput(targetContact?.nodeId, targetLink?.endpointId, micOk, canRecordForText, transcribing) {
                             detectTapGestures(
                                 onPress = {
-                                    val ep = target?.endpointId ?: return@detectTapGestures
+                                    val contactId = targetContact?.nodeId ?: return@detectTapGestures
+                                    if (!canRecordForText || transcribing) return@detectTapGestures
                                     if (!micOk) {
                                         micLauncher.launch(Permissions.microphone.toTypedArray())
                                         return@detectTapGestures
                                     }
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    ptt.startTalking(ep)
+                                    val ep = targetLink?.endpointId
+                                    if (ep != null) ptt.startTalking(ep, contactId) else ptt.startRecording(contactId)
                                     try {
                                         tryAwaitRelease()
                                     } finally {
@@ -200,15 +249,42 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
             Text(
                 when (mode) {
                     PttEngine.Mode.TALKING -> "${pttState.framesSent * PttEngine.FRAME_MS / 1000}s · ${pttState.framesSent} frames"
+                    PttEngine.Mode.RECORDING -> "${pttState.capturedMs / 1000}s of ${Transcriber.MAX_BURST_MS / 1000}s · transcribed on this phone when you let go"
                     PttEngine.Mode.RECEIVING -> "Release-to-listen · ${pttState.framesReceived} frames"
-                    PttEngine.Mode.IDLE -> if (targetContact?.verified == true) "Verified contact · direct link" else "Direct link · not verified in person"
+                    PttEngine.Mode.IDLE -> when {
+                        notice != null -> notice!!
+                        targetLink != null && targetContact?.verified == true -> "Verified contact · direct link"
+                        targetLink != null -> "Direct link · not verified in person"
+                        voiceToText -> "Out of range · speech becomes a text message that travels through the mesh"
+                        else -> "Out of range · offline voice-to-text is not available on this phone (needs Android 13+ with on-device recognition)"
+                    }
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = m.textFaint,
+                color = if (mode == PttEngine.Mode.IDLE && notice != null) m.queued else m.textFaint,
                 textAlign = TextAlign.Center,
             )
             if (!micOk) {
                 TextButton(onClick = { micLauncher.launch(Permissions.microphone.toTypedArray()) }) { Text("Allow microphone", color = m.signal) }
+            }
+
+            // After a live burst: the same words can also go as a message (useful when the peer missed it or walks away).
+            val burst = lastBurst
+            val offerSend = mode == PttEngine.Mode.IDLE && !transcribing && burst != null && burst.contactId == selected && targetLink != null && voiceToText
+            AnimatedVisibility(visible = offerSend) {
+                Row(
+                    Modifier
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(m.surface2)
+                        .border(1.dp, m.line, RoundedCornerShape(999.dp))
+                        .clickable { scope.launch { ptt.sendLastBurstAsText() } }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = m.signal, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Send as message · ${((burst?.durationMs ?: 0) + 500) / 1000}s", style = MaterialTheme.typography.labelLarge, color = m.signal)
+                }
             }
         }
     }

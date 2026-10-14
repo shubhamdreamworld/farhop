@@ -12,13 +12,16 @@ import android.media.MediaRecorder
 import app.farhop.mesh.IncomingVoice
 import app.farhop.mesh.MeshEngine
 import app.farhop.protocol.VoiceCodec
+import app.farhop.protocol.VoiceText
 import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -35,13 +38,20 @@ import kotlin.math.sqrt
  * Codec choice per burst: [OpusCodec] when the peer advertised
  * [VoiceCodec.CAP_OPUS] and the local encoder came up, else [PcmCodec]. A
  * receiver that cannot create an Opus decoder drops that burst and logs once.
+ *
+ * Every burst's PCM is also kept (first [Transcriber.MAX_BURST_MS]) as
+ * [lastBurst]. When the contact has no direct link, [startRecording] captures
+ * without sending frames and, on release, [sendLastBurstAsText] transcribes
+ * the burst on this phone and sends it as a normal text bundle through the
+ * mesh. Audio itself is far too large to relay; the transcript is a few bytes.
  */
 class PttEngine(
     private val context: Context,
     private val scope: CoroutineScope,
     private val engine: MeshEngine,
+    private val transcriber: Transcriber,
 ) {
-    enum class Mode { IDLE, TALKING, RECEIVING }
+    enum class Mode { IDLE, TALKING, RECORDING, RECEIVING }
 
     data class State(
         val mode: Mode = Mode.IDLE,
@@ -52,10 +62,26 @@ class PttEngine(
         val framesReceived: Long = 0,
         /** [VoiceCodec] id in use for the current burst, 0 when idle. */
         val codec: Int = 0,
+        /** Milliseconds captured so far (also counts while RECORDING, when no frames are sent). */
+        val capturedMs: Int = 0,
     )
+
+    /** PCM16 16 kHz mono of the most recent burst, kept until the next one starts or it is sent as text. */
+    class Burst(val contactId: String?, val pcm: ByteArray, val durationMs: Int)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
+
+    private val _lastBurst = MutableStateFlow<Burst?>(null)
+    val lastBurst: StateFlow<Burst?> = _lastBurst
+
+    private val _transcribing = MutableStateFlow(false)
+    /** True while a burst is being turned into text. */
+    val transcribing: StateFlow<Boolean> = _transcribing
+
+    /** One-line, human-readable outcomes of [sendLastBurstAsText] for the Talk screen. */
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val notices: SharedFlow<String> = _notices
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val talking = AtomicBoolean(false)
@@ -86,11 +112,25 @@ class PttEngine(
 
     // ---- talking ------------------------------------------------------------
 
+    /**
+     * Live push-to-talk over the authenticated link [endpointId]. [contactId]
+     * (the peer's node id) tags the burst so it can later be sent as text.
+     */
+    fun startTalking(endpointId: String, contactId: String? = null) = capture(endpointId, contactId, autoSendAsText = false)
+
+    /**
+     * Capture only, for a contact with no direct link: nothing is sent while
+     * the button is held; on release the burst is transcribed and sent as a
+     * text bundle to [contactId]. Capture stops by itself at [Transcriber.MAX_BURST_MS].
+     */
+    fun startRecording(contactId: String) = capture(endpointId = null, contactId = contactId, autoSendAsText = true)
+
     @SuppressLint("MissingPermission") // The UI gates PTT behind RECORD_AUDIO.
-    fun startTalking(endpointId: String) {
+    private fun capture(endpointId: String?, contactId: String?, autoSendAsText: Boolean) {
         if (!talking.compareAndSet(false, true)) return
         if (_state.value.mode == Mode.RECEIVING) scope.launch(playbackDispatcher) { stopReceiving() }
-        _state.value = State(mode = Mode.TALKING, peerEndpointId = endpointId)
+        _state.value = State(mode = if (endpointId != null) Mode.TALKING else Mode.RECORDING, peerEndpointId = endpointId)
+        _lastBurst.value = null
         requestFocus()
         captureJob = scope.launch(Dispatchers.IO) {
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -108,11 +148,12 @@ class PttEngine(
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                 recorder.release(); talking.set(false); _state.value = State(); return@launch
             }
-            val codec = pickSendCodec(endpointId)
-            _state.value = _state.value.copy(codec = codec.id)
+            val codec = if (endpointId != null) pickSendCodec(endpointId) else null
+            _state.value = _state.value.copy(codec = codec?.id ?: 0)
             val talk = (System.nanoTime() and 0x7FFFFFFF).toInt()
             var seq = 0L
             val buf = ByteArray(FRAME_BYTES)
+            val burst = BurstBuffer(BurstBuffer.bytesFor(Transcriber.MAX_BURST_MS, SAMPLE_RATE))
             try {
                 recorder.startRecording()
                 var first = true
@@ -124,37 +165,91 @@ class PttEngine(
                         read += n
                     }
                     if (read < FRAME_BYTES) break
-                    val packets = codec.encode(buf) ?: break
-                    var ok = true
-                    for (p in packets) {
-                        val flags = if (first) MeshEngine.VOICE_FLAG_START else 0
-                        first = false
-                        ok = engine.sendVoice(endpointId, talk, seq++, flags, codec.id, p)
+                    // Keep the first MAX_BURST_MS for transcription; a live burst may go on past that.
+                    if (!burst.append(buf, FRAME_BYTES) && codec == null) break
+                    if (codec != null && endpointId != null) {
+                        val packets = codec.encode(buf) ?: break
+                        var ok = true
+                        for (p in packets) {
+                            val flags = if (first) MeshEngine.VOICE_FLAG_START else 0
+                            first = false
+                            ok = engine.sendVoice(endpointId, talk, seq++, flags, codec.id, p)
+                            if (!ok) break
+                        }
                         if (!ok) break
                     }
-                    if (!ok) break
-                    _state.value = _state.value.copy(level = rms(buf, FRAME_BYTES), framesSent = seq)
+                    _state.value = _state.value.copy(level = rms(buf, FRAME_BYTES), framesSent = seq, capturedMs = burst.durationMs(SAMPLE_RATE))
                 }
-                // Anything the encoder still holds, then tell the other side the burst is over.
-                for (p in codec.finishEncode()) {
-                    if (!engine.sendVoice(endpointId, talk, seq++, 0, codec.id, p)) break
+                if (codec != null && endpointId != null) {
+                    // Anything the encoder still holds, then tell the other side the burst is over.
+                    for (p in codec.finishEncode()) {
+                        if (!engine.sendVoice(endpointId, talk, seq++, 0, codec.id, p)) break
+                    }
+                    engine.sendVoice(endpointId, talk, seq, MeshEngine.VOICE_FLAG_END, codec.id, ByteArray(0))
                 }
-                engine.sendVoice(endpointId, talk, seq, MeshEngine.VOICE_FLAG_END, codec.id, ByteArray(0))
             } catch (e: Exception) {
                 MeshLog.w("capture loop ended", e)
             } finally {
                 runCatching { recorder.stop() }
                 recorder.release()
-                codec.close()
+                codec?.close()
                 talking.set(false)
                 abandonFocus()
                 _state.value = State()
+                if (burst.bytes > 0) _lastBurst.value = Burst(contactId, burst.toByteArray(), burst.durationMs(SAMPLE_RATE))
             }
+            if (autoSendAsText && burst.bytes > 0) sendLastBurstAsText()
         }
     }
 
     fun stopTalking() {
         talking.set(false)
+    }
+
+    // ---- voice to text ------------------------------------------------------
+
+    /** Whether a burst for an unlinked contact can be delivered at all on this phone. */
+    fun voiceToTextAvailable(): Boolean = transcriber.available()
+
+    /**
+     * Transcribes [lastBurst] on this phone and sends it to the burst's contact
+     * as "🎙 <text>" ([VoiceText.PREFIX]). The outcome is reported on [notices].
+     * Returns true when a message was queued.
+     */
+    suspend fun sendLastBurstAsText(): Boolean {
+        val burst = _lastBurst.value ?: return false
+        val contactId = burst.contactId ?: return false
+        if (!_transcribing.compareAndSet(expect = false, update = true)) return false
+        try {
+            if (burst.durationMs < MIN_BURST_MS) {
+                notice("Too short to transcribe"); return false
+            }
+            if (!transcriber.available()) {
+                notice("Offline voice-to-text is not available on this phone"); return false
+            }
+            val text = transcriber.transcribe(burst.pcm, SAMPLE_RATE)
+            when {
+                text == null -> notice("Could not transcribe that")
+                text.isBlank() -> notice("No words heard")
+                else -> {
+                    val id = engine.sendText(contactId, VoiceText.wrap(text))
+                    if (id == null) {
+                        notice("Could not send the message")
+                    } else {
+                        if (_lastBurst.value === burst) _lastBurst.value = null
+                        notice("Sent as text: “${text.take(80)}${if (text.length > 80) "…" else ""}”")
+                        return true
+                    }
+                }
+            }
+            return false
+        } finally {
+            _transcribing.value = false
+        }
+    }
+
+    private fun notice(text: String) {
+        _notices.tryEmit(text)
     }
 
     /** Opus only when the peer said it can play it and our encoder starts; PCM otherwise. */
@@ -172,7 +267,7 @@ class PttEngine(
     // ---- receiving ----------------------------------------------------------
 
     private fun onFrame(frame: IncomingVoice) {
-        if (_state.value.mode == Mode.TALKING) return // half duplex: ignore while we talk
+        if (_state.value.mode == Mode.TALKING || _state.value.mode == Mode.RECORDING) return // half duplex: ignore while we talk
         lastFrameAt = System.currentTimeMillis()
         if (frame.flags and MeshEngine.VOICE_FLAG_END != 0) {
             if (receivingTalk == frame.talk) stopReceiving()
@@ -299,6 +394,8 @@ class PttEngine(
         const val FRAME_BYTES = SAMPLE_RATE * FRAME_MS / 1000 * 2
         private const val JITTER_FRAMES = 6
         private const val RECEIVE_TIMEOUT_MS = 700L
+        /** A tap shorter than this is a mis-press, not speech. */
+        private const val MIN_BURST_MS = 400
 
         /** Codecs this phone can play, for Hello.caps. PCM always, Opus when the platform decoder exists. */
         fun localCaps(): List<String> = buildList {
