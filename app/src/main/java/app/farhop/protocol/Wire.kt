@@ -145,7 +145,15 @@ class VoiceFrame(
 )
 
 object VoiceCodec {
+    /** Raw PCM16 mono 16 kHz, 20 ms per frame. Every build understands this. */
     const val PCM16_16K = 1
+
+    /** Opus, 16 kHz mono input, 20 ms packets (RFC 6716). Used only when the peer advertised [CAP_OPUS]. */
+    const val OPUS_16K = 2
+
+    /** [Hello.caps] entries announcing which codecs this phone can play. */
+    const val CAP_PCM16 = "voice-pcm16"
+    const val CAP_OPUS = "voice-opus"
 }
 
 /** What a QR code carries so two people can verify each other in person. */

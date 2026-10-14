@@ -56,11 +56,14 @@ data class LinkInfo(
     val connectedAt: Long,
     val bundlesSent: Int,
     val bundlesReceived: Int,
+    /** Capabilities the peer announced in its Hello (see [VoiceCodec.CAP_OPUS]). */
+    val peerCaps: List<String> = emptyList(),
 )
 
 class IncomingMessage(val contactId: String, val contactName: String, val messageId: String)
 
-class IncomingVoice(val endpointId: String, val talk: Int, val seq: Long, val flags: Int, val pcm: ByteArray)
+/** One decrypted PTT frame. [data] is PCM or an Opus packet depending on [codec]. */
+class IncomingVoice(val endpointId: String, val talk: Int, val seq: Long, val flags: Int, val codec: Int, val data: ByteArray)
 
 /**
  * The heart of the app: owns links, authenticates peers, stores bundles,
@@ -75,6 +78,8 @@ class MeshEngine(
     private val db: MeshDatabase,
     private val settingsRepo: SettingsRepository,
     private val storageCipher: KeystoreWrap,
+    /** What we announce in Hello.caps; PCM is always included. */
+    private val localCaps: List<String> = listOf(VoiceCodec.CAP_PCM16),
 ) {
     private class Link(
         val endpointId: String,
@@ -186,7 +191,7 @@ class MeshEngine(
                     name = me.name.take(MAX_NAME_CHARS),
                     nonce = link.myNonce,
                     relay = settings.relayEnabled,
-                    caps = listOf("voice-pcm16"),
+                    caps = (localCaps + VoiceCodec.CAP_PCM16).distinct(),
                 ),
             ),
         )
@@ -477,26 +482,30 @@ class MeshEngine(
 
     // ---- voice --------------------------------------------------------------
 
-    /** Encrypts and sends one PTT frame on [endpointId]; returns false if the link is gone. */
-    suspend fun sendVoice(endpointId: String, talk: Int, seq: Long, flags: Int, pcm: ByteArray): Boolean {
+    /**
+     * Encrypts and sends one PTT frame on [endpointId]; returns false if the
+     * link is gone. [data] is a PCM frame or an Opus packet as told by [codec];
+     * the AEAD binds talk, seq and flags, the codec id travels in the clear.
+     */
+    suspend fun sendVoice(endpointId: String, talk: Int, seq: Long, flags: Int, codec: Int, data: ByteArray): Boolean {
         val link = linksMutex.withLock { linkMap[endpointId] } ?: return false
         val key = link.voiceKey ?: return false
         val talkId = link.talkBase or (talk and Int.MAX_VALUE)
-        val ct = Crypto.seal(key, Crypto.counterNonce(talkId, seq), voiceAad(talkId, seq, flags), pcm)
-        return send(link, Frame(t = FrameType.VOICE, voice = VoiceFrame(talkId, seq, flags, VoiceCodec.PCM16_16K, ct)))
+        val ct = Crypto.seal(key, Crypto.counterNonce(talkId, seq), voiceAad(talkId, seq, flags), data)
+        return send(link, Frame(t = FrameType.VOICE, voice = VoiceFrame(talkId, seq, flags, codec, ct)))
     }
 
     private fun onVoice(link: Link, v: VoiceFrame) {
         val key = link.voiceKey ?: return
-        if (v.codec != VoiceCodec.PCM16_16K) return
+        if (v.codec != VoiceCodec.PCM16_16K && v.codec != VoiceCodec.OPUS_16K) return
         // Replay / reorder protection: strictly increasing seq per talk burst.
         val last = link.lastSeqByTalk[v.talk]
         if (last != null && v.seq <= last) return
-        val pcm = Crypto.open(key, Crypto.counterNonce(v.talk, v.seq), voiceAad(v.talk, v.seq, v.flags), v.ct) ?: return
+        val data = Crypto.open(key, Crypto.counterNonce(v.talk, v.seq), voiceAad(v.talk, v.seq, v.flags), v.ct) ?: return
         link.lastSeqByTalk[v.talk] = v.seq
         if (v.flags and VOICE_FLAG_END != 0) link.lastSeqByTalk.remove(v.talk)
         if (link.lastSeqByTalk.size > 32) link.lastSeqByTalk.clear()
-        _voice.tryEmit(IncomingVoice(link.endpointId, v.talk, v.seq, v.flags, pcm))
+        _voice.tryEmit(IncomingVoice(link.endpointId, v.talk, v.seq, v.flags, v.codec, data))
     }
 
     private fun voiceAad(talk: Int, seq: Long, flags: Int): ByteArray = talk.toBytesBE() + seq.toBytesBE() + flags.toBytesBE()
@@ -528,6 +537,7 @@ class MeshEngine(
                 connectedAt = l.connectedAt,
                 bundlesSent = l.sent,
                 bundlesReceived = l.received,
+                peerCaps = l.hello?.caps ?: emptyList(),
             )
         }
         _links.update { snapshot }

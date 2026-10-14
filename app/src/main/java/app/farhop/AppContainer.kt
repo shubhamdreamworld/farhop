@@ -29,7 +29,7 @@ class AppContainer(context: Context) {
     val settings by lazy { SettingsRepository(app) }
     val db by lazy { MeshDatabase.build(app) }
     val transport by lazy { NearbyTransport(app, scope) }
-    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, storageKeystore) }
+    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, storageKeystore, localCaps = PttEngine.localCaps()) }
     val ptt by lazy { PttEngine(app, scope, engine) }
     val messages by lazy { MessagesRepository(db, storageKeystore, engine) }
 }

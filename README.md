@@ -30,14 +30,14 @@ other Farhop phones until it meets its recipient.
   global storage quotas, eviction.
 - **Honest delivery states** — Queued → Sent / Carried by relay → **Delivered** only when
   a signed acknowledgement from the real recipient comes back.
-- **Push-to-talk** — half-duplex, PCM16 @ 16 kHz in 20 ms frames, each frame encrypted
-  and sequence-checked with a per-link voice key.
+- **Push-to-talk** — half-duplex, Opus (~24 kbps via the platform MediaCodec, no NDK) when
+  both phones support it, PCM16 @ 16 kHz otherwise; 20 ms frames, each encrypted and
+  sequence-checked with a per-link voice key.
 - **Privacy defaults** — private notifications, no backups, no location, optional
   screenshot blocking, encrypted message bodies at rest.
 
 ## What is deliberately not here yet
 
-- Opus codec (PCM keeps the first version dependency-free; `audio/` is written to swap it in)
 - Double-Ratchet forward secrecy for bundles (see `docs/security.md`)
 - Group chat, voice notes over DTN, background relaying with the app closed
 - Raw Wi-Fi Direct / RFCOMM transports (the `Transport` interface is ready for them)

@@ -11,28 +11,30 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import app.farhop.mesh.IncomingVoice
 import app.farhop.mesh.MeshEngine
+import app.farhop.protocol.VoiceCodec
 import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Half-duplex push-to-talk: PCM16 mono at 16 kHz in 20 ms frames, each frame
- * encrypted by [MeshEngine.sendVoice] with the link's voice key. Playback goes
- * straight to an AudioTrack with a small jitter buffer.
+ * Half-duplex push-to-talk. The microphone is read as PCM16 mono 16 kHz in
+ * 20 ms frames, run through an [AudioCodec] and every packet is encrypted by
+ * [MeshEngine.sendVoice] with the link's voice key. Playback decodes each
+ * packet and writes it to an AudioTrack with a small jitter buffer.
  *
- * Opus via MediaCodec is the planned codec; PCM keeps this first version
- * dependency-free and lets the security path (per-frame AEAD, sequence checks)
- * be tested before the codec is swapped in.
+ * Codec choice per burst: [OpusCodec] when the peer advertised
+ * [VoiceCodec.CAP_OPUS] and the local encoder came up, else [PcmCodec]. A
+ * receiver that cannot create an Opus decoder drops that burst and logs once.
  */
 class PttEngine(
     private val context: Context,
@@ -48,6 +50,8 @@ class PttEngine(
         val peerEndpointId: String? = null,
         val framesSent: Long = 0,
         val framesReceived: Long = 0,
+        /** [VoiceCodec] id in use for the current burst, 0 when idle. */
+        val codec: Int = 0,
     )
 
     private val _state = MutableStateFlow(State())
@@ -57,19 +61,24 @@ class PttEngine(
     private val talking = AtomicBoolean(false)
     private var captureJob: Job? = null
     private var playbackJob: Job? = null
+
+    /** All playback state below is touched only on this single thread. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val playbackDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var track: AudioTrack? = null
-    private var lastFrameAt = 0L
+    private var receiveCodec: AudioCodec? = null
+    @Volatile private var lastFrameAt = 0L
     private var receivingTalk: Int? = null
     private var focusRequest: AudioFocusRequest? = null
 
     init {
-        playbackJob = scope.launch { engine.voice.collect { onFrame(it) } }
+        playbackJob = scope.launch(playbackDispatcher) { engine.voice.collect { onFrame(it) } }
         scope.launch {
             // Ends a "receiving" state when frames stop arriving without an END marker.
             while (isActive) {
                 delay(250)
                 if (_state.value.mode == Mode.RECEIVING && System.currentTimeMillis() - lastFrameAt > RECEIVE_TIMEOUT_MS) {
-                    stopReceiving()
+                    launch(playbackDispatcher) { stopReceiving() }
                 }
             }
         }
@@ -80,7 +89,7 @@ class PttEngine(
     @SuppressLint("MissingPermission") // The UI gates PTT behind RECORD_AUDIO.
     fun startTalking(endpointId: String) {
         if (!talking.compareAndSet(false, true)) return
-        if (_state.value.mode == Mode.RECEIVING) stopReceiving()
+        if (_state.value.mode == Mode.RECEIVING) scope.launch(playbackDispatcher) { stopReceiving() }
         _state.value = State(mode = Mode.TALKING, peerEndpointId = endpointId)
         requestFocus()
         captureJob = scope.launch(Dispatchers.IO) {
@@ -99,6 +108,8 @@ class PttEngine(
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                 recorder.release(); talking.set(false); _state.value = State(); return@launch
             }
+            val codec = pickSendCodec(endpointId)
+            _state.value = _state.value.copy(codec = codec.id)
             val talk = (System.nanoTime() and 0x7FFFFFFF).toInt()
             var seq = 0L
             val buf = ByteArray(FRAME_BYTES)
@@ -113,19 +124,28 @@ class PttEngine(
                         read += n
                     }
                     if (read < FRAME_BYTES) break
-                    val flags = if (first) MeshEngine.VOICE_FLAG_START else 0
-                    first = false
-                    val ok = engine.sendVoice(endpointId, talk, seq++, flags, buf.copyOf())
+                    val packets = codec.encode(buf) ?: break
+                    var ok = true
+                    for (p in packets) {
+                        val flags = if (first) MeshEngine.VOICE_FLAG_START else 0
+                        first = false
+                        ok = engine.sendVoice(endpointId, talk, seq++, flags, codec.id, p)
+                        if (!ok) break
+                    }
                     if (!ok) break
                     _state.value = _state.value.copy(level = rms(buf, FRAME_BYTES), framesSent = seq)
                 }
-                // Tell the other side the burst is over (empty frame, END flag).
-                engine.sendVoice(endpointId, talk, seq, MeshEngine.VOICE_FLAG_END, ByteArray(0))
+                // Anything the encoder still holds, then tell the other side the burst is over.
+                for (p in codec.finishEncode()) {
+                    if (!engine.sendVoice(endpointId, talk, seq++, 0, codec.id, p)) break
+                }
+                engine.sendVoice(endpointId, talk, seq, MeshEngine.VOICE_FLAG_END, codec.id, ByteArray(0))
             } catch (e: Exception) {
                 MeshLog.w("capture loop ended", e)
             } finally {
                 runCatching { recorder.stop() }
                 recorder.release()
+                codec.close()
                 talking.set(false)
                 abandonFocus()
                 _state.value = State()
@@ -135,6 +155,18 @@ class PttEngine(
 
     fun stopTalking() {
         talking.set(false)
+    }
+
+    /** Opus only when the peer said it can play it and our encoder starts; PCM otherwise. */
+    private fun pickSendCodec(endpointId: String): AudioCodec {
+        val peerCaps = engine.links.value[endpointId]?.peerCaps ?: emptyList()
+        if (VoiceCodec.CAP_OPUS in peerCaps) {
+            val opus = OpusCodec()
+            if (opus.openEncoder()) return opus
+            opus.close()
+            MeshLog.w("falling back to PCM voice")
+        }
+        return PcmCodec()
     }
 
     // ---- receiving ----------------------------------------------------------
@@ -147,56 +179,89 @@ class PttEngine(
             return
         }
         if (receivingTalk != frame.talk) {
+            if (receivingTalk != null) stopReceiving()
             receivingTalk = frame.talk
-            ensureTrack()
+            val codec = openReceiveCodec(frame.codec)
+            if (codec == null) {
+                // Decoder missing: swallow this burst (receivingTalk stays set so we do not retry per frame).
+                MeshLog.w("dropping voice burst with codec ${frame.codec}")
+                return
+            }
+            receiveCodec = codec
             requestFocus()
-            _state.value = State(mode = Mode.RECEIVING, peerEndpointId = frame.endpointId)
+            _state.value = State(mode = Mode.RECEIVING, peerEndpointId = frame.endpointId, codec = codec.id)
         }
-        val t = track ?: return
-        if (frame.pcm.isEmpty()) return
-        t.write(frame.pcm, 0, frame.pcm.size)
-        _state.value = _state.value.copy(level = rms(frame.pcm, frame.pcm.size), framesReceived = _state.value.framesReceived + 1)
+        val codec = receiveCodec ?: return
+        if (frame.codec != codec.id) return // a burst never changes codec mid-way
+        if (frame.data.isEmpty()) return
+        val pcm = codec.decode(frame.data)
+        if (pcm == null) {
+            // Decoder died mid-burst: drop the rest of it.
+            stopReceiving()
+            receivingTalk = frame.talk
+            return
+        }
+        if (pcm.isEmpty()) return
+        val t = ensureTrack(codec.outputSampleRate) ?: return
+        t.write(pcm, 0, pcm.size)
+        _state.value = _state.value.copy(level = rms(pcm, pcm.size), framesReceived = _state.value.framesReceived + 1)
     }
 
-    private fun ensureTrack() {
-        if (track != null) return
-        val minBuf = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setBufferSizeInBytes(maxOf(minBuf, FRAME_BYTES * JITTER_FRAMES))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-            .also { it.play() }
+    private fun openReceiveCodec(codecId: Int): AudioCodec? = when (codecId) {
+        VoiceCodec.PCM16_16K -> PcmCodec()
+        VoiceCodec.OPUS_16K -> OpusCodec().takeIf { it.openDecoder() }
+        else -> null
+    }
+
+    private fun ensureTrack(sampleRate: Int): AudioTrack? {
+        track?.let { if (it.sampleRate == sampleRate) return it else runCatching { it.release() } }
+        val frameBytes = sampleRate * FRAME_MS / 1000 * 2
+        val minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        return try {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build(),
+                )
+                .setBufferSizeInBytes(maxOf(minBuf, frameBytes * JITTER_FRAMES))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+                .also { it.play(); track = it }
+        } catch (e: Exception) {
+            MeshLog.e("AudioTrack init failed at $sampleRate Hz", e)
+            track = null
+            null
+        }
     }
 
     private fun stopReceiving() {
         receivingTalk = null
         track?.let { runCatching { it.stop(); it.flush(); it.release() } }
         track = null
+        receiveCodec?.let { runCatching { it.close() } }
+        receiveCodec = null
         abandonFocus()
         if (_state.value.mode == Mode.RECEIVING) _state.value = State()
     }
 
     fun release() {
         stopTalking()
-        stopReceiving()
         playbackJob?.cancel()
+        scope.launch(playbackDispatcher) { stopReceiving() }
     }
 
     // ---- audio focus --------------------------------------------------------
 
+    @Synchronized
     private fun requestFocus() {
         if (focusRequest != null) return
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -209,6 +274,7 @@ class PttEngine(
         focusRequest = req
     }
 
+    @Synchronized
     private fun abandonFocus() {
         focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
         focusRequest = null
@@ -233,5 +299,11 @@ class PttEngine(
         const val FRAME_BYTES = SAMPLE_RATE * FRAME_MS / 1000 * 2
         private const val JITTER_FRAMES = 6
         private const val RECEIVE_TIMEOUT_MS = 700L
+
+        /** Codecs this phone can play, for Hello.caps. PCM always, Opus when the platform decoder exists. */
+        fun localCaps(): List<String> = buildList {
+            add(VoiceCodec.CAP_PCM16)
+            if (OpusCodec.decoderAvailable()) add(VoiceCodec.CAP_OPUS)
+        }
     }
 }

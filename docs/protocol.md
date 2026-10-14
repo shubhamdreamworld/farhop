@@ -99,7 +99,20 @@ nonce = talk(4 bytes BE) ‖ seq(8 bytes BE)
 aad   = talk ‖ seq ‖ flags
 ```
 
-`flags`: bit0 START, bit1 END. `codec`: 1 = PCM16 mono 16 kHz, 20 ms frames.
+`flags`: bit0 START, bit1 END. `codec`:
+
+| codec | content of each frame (plaintext) | required `caps` entry |
+|---|---|---|
+| 1 | PCM16 mono 16 kHz, 20 ms (640 bytes) | `voice-pcm16` (every build) |
+| 2 | one Opus packet, 16 kHz mono input, 20 ms, ~24 kbps | `voice-opus` |
+
+A sender uses codec 2 only when the peer's Hello listed `voice-opus` and the
+local encoder started; otherwise it sends codec 1. A burst never changes codec.
+The codec id is not covered by the AEAD; a receiver that cannot decode the
+advertised codec drops the burst. Opus is carried as raw packets (no Ogg):
+the receiver configures its decoder with a fixed OpusHead (1 channel,
+pre-skip 312, 16000 Hz, gain 0, mapping 0) and plays the decoder's native
+48 kHz output.
 Talk ids from the side with the lexicographically lower signing key have bit 31 = 0,
 the other side bit 31 = 1, so the two directions never share a nonce under the
 shared voice key. The receiver drops any frame whose `seq` is not greater than

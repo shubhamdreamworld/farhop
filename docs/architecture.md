@@ -64,9 +64,12 @@ peer record handoffs and advance message state (SENT or RELAYED).
 (RECEIVED), send signed ACK bundle back into the mesh → else if relaying is on
 and within quota: store with `hops+1`, offer to other links immediately.
 
-**Voice** → `PttEngine` reads 20 ms PCM frames and calls `engine.sendVoice`, which
-AEAD-seals each frame with the link's voice key and a (talkId, seq) nonce. The
-receiver verifies, enforces increasing seq per talk burst, and streams to `AudioTrack`.
+**Voice** → `PttEngine` reads 20 ms PCM frames, runs them through an `AudioCodec`
+(`OpusCodec` over MediaCodec when the peer advertised `voice-opus` and the encoder
+started, else `PcmCodec`) and calls `engine.sendVoice`, which AEAD-seals each packet
+with the link's voice key and a (talkId, seq) nonce. The receiver verifies, enforces
+increasing seq per talk burst, decodes (Opus comes out at 48 kHz) and streams to
+`AudioTrack`. A receiver without an Opus decoder drops the burst and logs once.
 
 ## Routing policy (v1)
 
