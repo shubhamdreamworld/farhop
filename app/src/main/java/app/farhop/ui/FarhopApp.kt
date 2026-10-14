@@ -1,0 +1,223 @@
+package app.farhop.ui
+
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SettingsVoice
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsVoice
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import app.farhop.AppContainer
+import app.farhop.service.MeshService
+import app.farhop.ui.chat.ChatScreen
+import app.farhop.ui.chats.ChatsScreen
+import app.farhop.ui.contact.ContactScreen
+import app.farhop.ui.nearby.NearbyScreen
+import app.farhop.ui.onboarding.OnboardingScreen
+import app.farhop.ui.settings.SettingsScreen
+import app.farhop.ui.talk.TalkScreen
+import app.farhop.ui.theme.farhop
+import kotlinx.serialization.Serializable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+
+sealed interface Route {
+    @Serializable data object Chats : Route
+    @Serializable data object Nearby : Route
+    @Serializable data object Talk : Route
+    @Serializable data object Settings : Route
+    @Serializable data class Chat(val contactId: String) : Route
+    @Serializable data class Contact(val contactId: String) : Route
+}
+
+@Composable
+fun FarhopApp(container: AppContainer, openContactId: String?) {
+    val vm: MeshViewModel = viewModel(key = "mesh") { MeshViewModel(container) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    if (!state.identityLoaded) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
+
+    val needsOnboarding = state.identity == null || !state.settings.onboarded
+    if (needsOnboarding) {
+        OnboardingScreen(
+            vm = vm,
+            onDone = {
+                vm.finishOnboarding()
+                if (Permissions.meshGranted(context)) MeshService.start(context)
+            },
+        )
+        return
+    }
+
+    // Auto-start the mesh once per process when allowed.
+    LaunchedEffect(state.settings.meshAutoStart) {
+        if (state.settings.meshAutoStart && !state.running && Permissions.meshGranted(context)) MeshService.start(context)
+    }
+
+    val nav = rememberNavController()
+    LaunchedEffect(openContactId) {
+        if (openContactId != null) nav.navigate(Route.Chat(openContactId))
+    }
+
+    val backStack by nav.currentBackStackEntryAsState()
+    val dest = backStack?.destination
+    val showBar = dest == null || listOf(Route.Chats, Route.Nearby, Route.Talk, Route.Settings).any { r ->
+        when (r) {
+            Route.Chats -> dest.hasRoute<Route.Chats>()
+            Route.Nearby -> dest.hasRoute<Route.Nearby>()
+            Route.Talk -> dest.hasRoute<Route.Talk>()
+            Route.Settings -> dest.hasRoute<Route.Settings>()
+            else -> false
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.weight(1f)) {
+            NavHost(
+                navController = nav,
+                startDestination = Route.Chats,
+                enterTransition = { fadeIn(tween(180)) + slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(220)) { it / 8 } },
+                exitTransition = { fadeOut(tween(140)) },
+                popEnterTransition = { fadeIn(tween(180)) },
+                popExitTransition = { fadeOut(tween(140)) + slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) { it / 8 } },
+            ) {
+                composable<Route.Chats> {
+                    ChatsScreen(container, state, onOpenChat = { nav.navigate(Route.Chat(it)) }, onFindPeople = { nav.navigate(Route.Nearby) { launchSingleTop = true } })
+                }
+                composable<Route.Nearby> {
+                    NearbyScreen(container, state, vm, onOpenChat = { nav.navigate(Route.Chat(it)) }, onOpenContact = { nav.navigate(Route.Contact(it)) })
+                }
+                composable<Route.Talk> { TalkScreen(container, state) }
+                composable<Route.Settings> { SettingsScreen(vm, state) }
+                composable<Route.Chat> { entry ->
+                    val r = entry.toRoute<Route.Chat>()
+                    ChatScreen(container, state, r.contactId, onBack = { nav.popBackStack() }, onOpenContact = { nav.navigate(Route.Contact(r.contactId)) })
+                }
+                composable<Route.Contact> { entry ->
+                    val r = entry.toRoute<Route.Contact>()
+                    ContactScreen(container, state, r.contactId, onBack = { nav.popBackStack() }, onOpenChat = { nav.navigate(Route.Chat(r.contactId)) { popUpTo<Route.Chats>() } })
+                }
+            }
+        }
+        if (showBar) BottomBar(nav, state)
+    }
+}
+
+private data class Tab(val route: Route, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
+
+@Composable
+private fun BottomBar(nav: NavHostController, state: MeshUiState) {
+    val tabs = remember {
+        listOf(
+            Tab(Route.Chats, "Chats", Icons.Outlined.ChatBubbleOutline, Icons.Rounded.ChatBubble),
+            Tab(Route.Nearby, "Nearby", Icons.Outlined.Radar, Icons.Rounded.Radar),
+            Tab(Route.Talk, "Talk", Icons.Outlined.SettingsVoice, Icons.Rounded.SettingsVoice),
+            Tab(Route.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+        )
+    }
+    val backStack by nav.currentBackStackEntryAsState()
+    val dest = backStack?.destination
+    val m = MaterialTheme.farhop
+    Column(Modifier.fillMaxWidth().background(m.surface2)) {
+        app.farhop.ui.components.Hairline()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEach { tab ->
+                val selected = when (tab.route) {
+                    Route.Chats -> dest?.hasRoute<Route.Chats>() == true
+                    Route.Nearby -> dest?.hasRoute<Route.Nearby>() == true
+                    Route.Talk -> dest?.hasRoute<Route.Talk>() == true
+                    Route.Settings -> dest?.hasRoute<Route.Settings>() == true
+                    else -> false
+                }
+                val badge = when (tab.route) {
+                    Route.Chats -> state.unread
+                    Route.Nearby -> state.authenticatedLinks.size
+                    else -> 0
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            nav.navigate(tab.route) {
+                                popUpTo(nav.graph.startDestinationId) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val tint = if (selected) m.signal else m.textMuted
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) m.signal.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                    ) {
+                        BadgedBox(badge = {
+                            if (badge > 0) Badge(containerColor = if (tab.route == Route.Chats) m.signal else m.verified, contentColor = androidx.compose.ui.graphics.Color(0xFF0B1220)) {
+                                Text(badge.toString())
+                            }
+                        }) {
+                            Icon(if (selected) tab.selectedIcon else tab.icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Text(tab.label, style = MaterialTheme.typography.labelSmall, color = tint, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+    }
+}

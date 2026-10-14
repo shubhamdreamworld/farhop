@@ -1,0 +1,68 @@
+package app.farhop.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.store: DataStore<Preferences> by preferencesDataStore("settings")
+
+data class MeshSettings(
+    /** Carry bundles for other people. Off = this phone only sends and receives its own. */
+    val relayEnabled: Boolean = true,
+    /** Keep the mesh service running after the app is backgrounded. */
+    val meshAutoStart: Boolean = true,
+    val privateNotifications: Boolean = true,
+    val blockScreenshots: Boolean = false,
+    val ttlHours: Int = 72,
+    val maxHops: Int = 8,
+    val storageQuotaMb: Int = 64,
+    val onboarded: Boolean = false,
+) {
+    val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
+    val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
+}
+
+class SettingsRepository(private val context: Context) {
+    private object K {
+        val relay = booleanPreferencesKey("relay_enabled")
+        val autoStart = booleanPreferencesKey("mesh_auto_start")
+        val privateNotif = booleanPreferencesKey("private_notifications")
+        val secure = booleanPreferencesKey("block_screenshots")
+        val ttl = intPreferencesKey("ttl_hours")
+        val hops = intPreferencesKey("max_hops")
+        val quota = intPreferencesKey("storage_quota_mb")
+        val onboarded = booleanPreferencesKey("onboarded")
+    }
+
+    val settings: Flow<MeshSettings> = context.store.data.map { p ->
+        val d = MeshSettings()
+        MeshSettings(
+            relayEnabled = p[K.relay] ?: d.relayEnabled,
+            meshAutoStart = p[K.autoStart] ?: d.meshAutoStart,
+            privateNotifications = p[K.privateNotif] ?: d.privateNotifications,
+            blockScreenshots = p[K.secure] ?: d.blockScreenshots,
+            ttlHours = p[K.ttl] ?: d.ttlHours,
+            maxHops = p[K.hops] ?: d.maxHops,
+            storageQuotaMb = p[K.quota] ?: d.storageQuotaMb,
+            onboarded = p[K.onboarded] ?: d.onboarded,
+        )
+    }
+
+    suspend fun current(): MeshSettings = settings.first()
+
+    suspend fun setRelayEnabled(v: Boolean) = context.store.edit { it[K.relay] = v }
+    suspend fun setMeshAutoStart(v: Boolean) = context.store.edit { it[K.autoStart] = v }
+    suspend fun setPrivateNotifications(v: Boolean) = context.store.edit { it[K.privateNotif] = v }
+    suspend fun setBlockScreenshots(v: Boolean) = context.store.edit { it[K.secure] = v }
+    suspend fun setTtlHours(v: Int) = context.store.edit { it[K.ttl] = v.coerceIn(1, 24 * 14) }
+    suspend fun setMaxHops(v: Int) = context.store.edit { it[K.hops] = v.coerceIn(0, 16) }
+    suspend fun setStorageQuotaMb(v: Int) = context.store.edit { it[K.quota] = v.coerceIn(8, 1024) }
+    suspend fun setOnboarded(v: Boolean) = context.store.edit { it[K.onboarded] = v }
+}

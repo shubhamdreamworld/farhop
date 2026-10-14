@@ -1,0 +1,241 @@
+package app.farhop.transport
+
+import android.content.Context
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.DiscoveryOptions
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
+import app.farhop.util.MeshLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Google Nearby Connections in P2P_CLUSTER mode: every phone both advertises
+ * and discovers, and any phone can hold links to several others at once. Nearby
+ * picks Bluetooth, BLE, Wi-Fi hotspot/Direct or LAN underneath; we treat all of
+ * them as an untrusted byte pipe.
+ *
+ * Connections are accepted automatically — the Nearby "authentication digits"
+ * are not used. Peer identity is proven at the app layer instead.
+ */
+class NearbyTransport(
+    context: Context,
+    private val scope: CoroutineScope,
+) : Transport {
+
+    private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+
+    private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 256)
+    override val events: SharedFlow<TransportEvent> = _events
+
+    private val _endpoints = MutableStateFlow<Map<String, Endpoint>>(emptyMap())
+    override val endpoints: StateFlow<Map<String, Endpoint>> = _endpoints
+
+    private val _state = MutableStateFlow(TransportState.STOPPED)
+    override val state: StateFlow<TransportState> = _state
+
+    private var localName: String = ""
+    private val retryJobs = HashMap<String, Job>()
+    private val attempts = HashMap<String, Int>()
+
+    override fun start(localName: String) {
+        if (_state.value == TransportState.RUNNING || _state.value == TransportState.STARTING) return
+        this.localName = localName
+        _state.value = TransportState.STARTING
+        val strategy = Strategy.P2P_CLUSTER
+
+        client.startAdvertising(
+            localName,
+            SERVICE_ID,
+            lifecycle,
+            AdvertisingOptions.Builder().setStrategy(strategy).build(),
+        ).addOnSuccessListener {
+            MeshLog.d("advertising")
+            startDiscovery(strategy)
+        }.addOnFailureListener { e ->
+            // Already advertising from a previous process is fine; anything else is fatal.
+            if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING) {
+                startDiscovery(strategy)
+            } else {
+                fail("advertise", e)
+            }
+        }
+    }
+
+    private fun startDiscovery(strategy: Strategy) {
+        client.startDiscovery(
+            SERVICE_ID,
+            discovery,
+            DiscoveryOptions.Builder().setStrategy(strategy).build(),
+        ).addOnSuccessListener {
+            MeshLog.d("discovering")
+            _state.value = TransportState.RUNNING
+        }.addOnFailureListener { e ->
+            if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) {
+                _state.value = TransportState.RUNNING
+            } else {
+                fail("discover", e)
+            }
+        }
+    }
+
+    private fun fail(stage: String, e: Exception) {
+        MeshLog.e("nearby $stage failed: ${e.message}")
+        _state.value = TransportState.ERROR
+        _events.tryEmit(TransportEvent.Error("Nearby $stage failed: ${e.message ?: "unknown"}"))
+    }
+
+    override fun stop() {
+        retryJobs.values.forEach { it.cancel() }
+        retryJobs.clear()
+        attempts.clear()
+        client.stopAdvertising()
+        client.stopDiscovery()
+        client.stopAllEndpoints()
+        _endpoints.value = emptyMap()
+        _state.value = TransportState.STOPPED
+    }
+
+    override fun connect(endpointId: String) {
+        val ep = _endpoints.value[endpointId] ?: return
+        if (ep.state != LinkState.FOUND) return
+        setState(endpointId, LinkState.CONNECTING)
+        client.requestConnection(localName, endpointId, lifecycle)
+            .addOnFailureListener { e ->
+                val code = statusOf(e)
+                if (code == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) return@addOnFailureListener
+                MeshLog.w("requestConnection(${MeshLog.short(endpointId)}) failed: $code")
+                setState(endpointId, LinkState.FOUND)
+                _events.tryEmit(TransportEvent.ConnectFailed(endpointId, "status $code"))
+                scheduleRetry(endpointId)
+            }
+    }
+
+    /** Both sides initiate; collisions fail fast, so back off a little and try again. */
+    private fun scheduleRetry(endpointId: String) {
+        val n = (attempts[endpointId] ?: 0) + 1
+        attempts[endpointId] = n
+        if (n > MAX_ATTEMPTS) return
+        retryJobs[endpointId]?.cancel()
+        retryJobs[endpointId] = scope.launch {
+            delay(1500L * n + (0..700).random())
+            if (_endpoints.value[endpointId]?.state == LinkState.FOUND) connect(endpointId)
+        }
+    }
+
+    override fun disconnect(endpointId: String) {
+        client.disconnectFromEndpoint(endpointId)
+        removeEndpoint(endpointId)
+    }
+
+    override fun send(endpointId: String, bytes: ByteArray): Boolean {
+        if (_endpoints.value[endpointId]?.state != LinkState.CONNECTED) return false
+        client.sendPayload(endpointId, Payload.fromBytes(bytes))
+            .addOnFailureListener { e -> MeshLog.w("sendPayload failed: ${statusOf(e)}") }
+        return true
+    }
+
+    // ---- callbacks ----------------------------------------------------------
+
+    private val discovery = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            if (info.serviceId != SERVICE_ID) return
+            MeshLog.d("found ${MeshLog.short(endpointId)}")
+            _endpoints.update { it + (endpointId to Endpoint(endpointId, info.endpointName, LinkState.FOUND, System.currentTimeMillis())) }
+            _events.tryEmit(TransportEvent.Found(endpointId, info.endpointName))
+            attempts.remove(endpointId)
+            connect(endpointId)
+        }
+
+        override fun onEndpointLost(endpointId: String) {
+            MeshLog.d("lost ${MeshLog.short(endpointId)}")
+            // Only forget FOUND endpoints; a connected link outlives discovery.
+            if (_endpoints.value[endpointId]?.state == LinkState.FOUND) {
+                removeEndpoint(endpointId)
+                _events.tryEmit(TransportEvent.Lost(endpointId))
+            }
+        }
+    }
+
+    private val lifecycle = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+            _endpoints.update {
+                val existing = it[endpointId]
+                it + (endpointId to Endpoint(endpointId, info.endpointName, LinkState.CONNECTING, existing?.foundAt ?: System.currentTimeMillis()))
+            }
+            client.acceptConnection(endpointId, payloads)
+        }
+
+        override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            when (result.status.statusCode) {
+                ConnectionsStatusCodes.STATUS_OK -> {
+                    val name = _endpoints.value[endpointId]?.name ?: "?"
+                    _endpoints.update {
+                        val ep = it[endpointId] ?: Endpoint(endpointId, name, LinkState.FOUND, System.currentTimeMillis())
+                        it + (endpointId to ep.copy(state = LinkState.CONNECTED, connectedAt = System.currentTimeMillis()))
+                    }
+                    attempts.remove(endpointId)
+                    _events.tryEmit(TransportEvent.Connected(endpointId, name))
+                }
+                else -> {
+                    MeshLog.w("connection to ${MeshLog.short(endpointId)} failed: ${result.status.statusCode}")
+                    setState(endpointId, LinkState.FOUND)
+                    _events.tryEmit(TransportEvent.ConnectFailed(endpointId, "status ${result.status.statusCode}"))
+                    scheduleRetry(endpointId)
+                }
+            }
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            MeshLog.d("disconnected ${MeshLog.short(endpointId)}")
+            removeEndpoint(endpointId)
+            _events.tryEmit(TransportEvent.Disconnected(endpointId))
+        }
+    }
+
+    private val payloads = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (payload.type != Payload.Type.BYTES) return
+            val bytes = payload.asBytes() ?: return
+            _events.tryEmit(TransportEvent.Data(endpointId, bytes))
+        }
+
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = Unit
+    }
+
+    // ---- helpers ------------------------------------------------------------
+
+    private fun setState(endpointId: String, state: LinkState) {
+        _endpoints.update { m -> m[endpointId]?.let { m + (endpointId to it.copy(state = state)) } ?: m }
+    }
+
+    private fun removeEndpoint(endpointId: String) {
+        _endpoints.update { it - endpointId }
+        retryJobs.remove(endpointId)?.cancel()
+    }
+
+    private fun statusOf(e: Exception): Int =
+        (e as? com.google.android.gms.common.api.ApiException)?.statusCode ?: -1
+
+    companion object {
+        const val SERVICE_ID = "app.farhop.mesh.v1"
+        private const val MAX_ATTEMPTS = 6
+    }
+}

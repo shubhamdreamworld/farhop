@@ -1,0 +1,65 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!--
+      Farhop mark: a quiet voice (the bright node, lower left) sends ripples that
+      two other phones catch. The whole mark sits inside the 66dp adaptive-icon
+      safe circle so no launcher mask clips it.
+    -->
+
+    <!-- soft glow behind the source -->
+    <path android:pathData="M40,68 m-16,0 a16,16 0 1,0 32,0 a16,16 0 1,0 -32,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="40"
+                android:centerY="68"
+                android:gradientRadius="16">
+                <item android:offset="0" android:color="#4D2EE6C5" />
+                <item android:offset="1" android:color="#002EE6C5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- ripples -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2EE6C5"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M42.26,55.2 A13,13 0 0,1 52.8,70.26" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2EE6C5"
+        android:strokeAlpha="0.72"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M43.65,47.32 A21,21 0 0,1 60.68,71.65" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2EE6C5"
+        android:strokeAlpha="0.42"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M45.03,39.44 A29,29 0 0,1 68.56,73.04" />
+
+    <!-- source node -->
+    <path
+        android:fillColor="#9AF5E4"
+        android:pathData="M40,68 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+
+    <!-- receiving nodes, ringed with the background so they sit on the ripple -->
+    <path
+        android:fillColor="#9AF5E4"
+        android:strokeColor="#0B1220"
+        android:strokeWidth="2.5"
+        android:pathData="M58.64,45.79 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+    <path
+        android:fillColor="#9AF5E4"
+        android:strokeColor="#0B1220"
+        android:strokeWidth="2.5"
+        android:pathData="M68.56,62.96 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+</vector>

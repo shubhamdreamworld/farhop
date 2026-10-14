@@ -1,0 +1,22 @@
+# Bouncy Castle lightweight API is used reflectively nowhere, but keep provider
+# metadata quiet and avoid warnings from the multi-release jar.
+-dontwarn org.bouncycastle.**
+-keep class org.bouncycastle.jcajce.provider.** { *; }
+
+# kotlinx.serialization: keep serializers for CBOR wire types.
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class app.farhop.protocol.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class app.farhop.**$$serializer { *; }
+-keepclassmembers class app.farhop.** {
+    *** Companion;
+}
+
+# Strip debug logging from release builds.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

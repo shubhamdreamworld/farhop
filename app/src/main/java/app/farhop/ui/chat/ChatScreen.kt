@@ -1,0 +1,244 @@
+package app.farhop.ui.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.farhop.AppContainer
+import app.farhop.data.Message
+import app.farhop.data.db.MessageState
+import app.farhop.ui.MeshUiState
+import app.farhop.ui.components.Avatar
+import app.farhop.ui.components.DeliveryGlyph
+import app.farhop.ui.components.DeliveryUi
+import app.farhop.ui.components.Hairline
+import app.farhop.ui.components.LiveDot
+import app.farhop.ui.components.formatTime
+import app.farhop.ui.theme.farhop
+import kotlinx.coroutines.launch
+
+@Composable
+fun ChatScreen(
+    container: AppContainer,
+    state: MeshUiState,
+    contactId: String,
+    onBack: () -> Unit,
+    onOpenContact: () -> Unit,
+) {
+    val contact by container.messages.contact(contactId).collectAsStateWithLifecycle(initialValue = null)
+    val messages by container.messages.conversation(contactId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val m = MaterialTheme.farhop
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var draft by remember { mutableStateOf("") }
+
+    val link = state.authenticatedLinks.firstOrNull { it.nodeId == contactId }
+    val relaysAvailable = state.authenticatedLinks.any { it.peerRelays && it.nodeId != contactId }
+
+    LaunchedEffect(contactId) { container.messages.markRead(contactId) }
+    LaunchedEffect(messages.size) {
+        container.messages.markRead(contactId)
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // Header
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(m.surface2)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenContact)
+                    .padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(name = contact?.name ?: "?", hue = contact?.hue ?: 180f, size = 40.dp, verified = contact?.verified == true, live = link != null)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(contact?.name ?: "…", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val (status, color) = when {
+                        contact?.blocked == true -> "Blocked" to m.danger
+                        link != null -> "Direct link · end-to-end encrypted" to m.signal
+                        relaysAvailable -> "Out of range · will travel through the mesh" to m.queued
+                        else -> "Out of range · queued until a path appears" to m.textMuted
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LiveDot(active = link != null, color = color, size = 6.dp)
+                        Text(status, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Hairline()
+
+        // Messages
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(key = "lock") {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 14.dp, top = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = m.textFaint, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (contact?.verified == true) "Verified in person · sealed for this contact only"
+                        else "Sealed for this contact only · not yet verified in person",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = m.textFaint,
+                    )
+                }
+            }
+            items(messages, key = { it.id }) { msg ->
+                val prev = messages.getOrNull(messages.indexOf(msg) - 1)
+                val grouped = prev != null && prev.outgoing == msg.outgoing && msg.createdAt - prev.createdAt < 120_000
+                Bubble(msg, grouped)
+            }
+        }
+
+        // Composer
+        Column(Modifier.fillMaxWidth().background(m.surface2).windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
+            Hairline()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(m.surface3)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            if (contact?.blocked == true) "Unblock to message" else "Message",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = m.textFaint,
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { if (it.length <= 4000) draft = it },
+                        enabled = contact?.blocked != true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(m.signal),
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                val canSend = draft.isNotBlank() && contact?.blocked != true
+                Box(
+                    Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) m.signal else m.surface3)
+                        .clickable(enabled = canSend) {
+                            val text = draft
+                            draft = ""
+                            scope.launch { container.messages.send(contactId, text) }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = if (canSend) m.onSignal else m.textFaint, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(msg: Message, grouped: Boolean) {
+    val m = MaterialTheme.farhop
+    val shape = if (msg.outgoing) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = if (grouped) 20.dp else 6.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+    } else {
+        RoundedCornerShape(topStart = if (grouped) 20.dp else 6.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = if (grouped) 0.dp else 8.dp),
+        horizontalArrangement = if (msg.outgoing) Arrangement.End else Arrangement.Start,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 300.dp)
+                .clip(shape)
+                .background(if (msg.outgoing) m.bubbleOut else m.bubbleIn)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End)) {
+                Text(formatTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = m.textFaint)
+                if (msg.outgoing) {
+                    Spacer(Modifier.width(5.dp))
+                    DeliveryGlyph(msg.state, size = 14.dp)
+                    val label = DeliveryUi.look(msg.state).label
+                    if (msg.state == MessageState.QUEUED || msg.state == MessageState.RELAYED || msg.state == MessageState.EXPIRED) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = DeliveryUi.color(msg.state), fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}

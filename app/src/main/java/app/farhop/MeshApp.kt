@@ -1,0 +1,39 @@
+package app.farhop
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+
+class MeshApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        createChannels()
+    }
+
+    private fun createChannels() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_MESH, getString(R.string.notification_channel_mesh), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.notification_channel_mesh_desc)
+                setShowBadge(false)
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_MESSAGES, getString(R.string.notification_channel_messages), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = getString(R.string.notification_channel_messages_desc)
+            },
+        )
+    }
+
+    companion object {
+        const val CHANNEL_MESH = "mesh"
+        const val CHANNEL_MESSAGES = "messages"
+
+        fun container(context: Context): AppContainer = (context.applicationContext as MeshApp).container
+    }
+}

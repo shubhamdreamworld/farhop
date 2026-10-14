@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Farhop</string>
+    <string name="notification_channel_mesh">Mesh service</string>
+    <string name="notification_channel_mesh_desc">Shown while Farhop is discovering and relaying nearby.</string>
+    <string name="notification_channel_messages">Messages</string>
+    <string name="notification_channel_messages_desc">New encrypted messages (content is never shown).</string>
+    <string name="notification_mesh_title">Mesh active</string>
+    <string name="notification_mesh_text">Discovering nearby phones and relaying queued messages</string>
+    <string name="notification_new_message">New message</string>
+</resources>

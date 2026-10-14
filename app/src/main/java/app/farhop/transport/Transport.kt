@@ -1,0 +1,48 @@
+package app.farhop.transport
+
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * A local wireless link layer. The mesh engine only talks to this interface so
+ * Nearby Connections can later sit beside a raw Wi-Fi Direct or Bluetooth RFCOMM
+ * implementation (or a loopback one for tests) without touching DTN logic.
+ *
+ * Transports are untrusted: anything they deliver is authenticated at the
+ * application layer (see [app.farhop.mesh.LinkAuth]).
+ */
+interface Transport {
+    val events: SharedFlow<TransportEvent>
+    val endpoints: StateFlow<Map<String, Endpoint>>
+    val state: StateFlow<TransportState>
+
+    /** Advertise under [localName] and discover others. Idempotent. */
+    fun start(localName: String)
+    fun stop()
+    fun connect(endpointId: String)
+    fun disconnect(endpointId: String)
+    /** Fire-and-forget; returns false if the endpoint is not connected. */
+    fun send(endpointId: String, bytes: ByteArray): Boolean
+}
+
+enum class TransportState { STOPPED, STARTING, RUNNING, ERROR }
+
+enum class LinkState { FOUND, CONNECTING, CONNECTED }
+
+data class Endpoint(
+    val id: String,
+    val name: String,
+    val state: LinkState,
+    val foundAt: Long,
+    val connectedAt: Long? = null,
+)
+
+sealed interface TransportEvent {
+    data class Found(val endpointId: String, val name: String) : TransportEvent
+    data class Lost(val endpointId: String) : TransportEvent
+    data class Connected(val endpointId: String, val name: String) : TransportEvent
+    data class ConnectFailed(val endpointId: String, val reason: String) : TransportEvent
+    data class Disconnected(val endpointId: String) : TransportEvent
+    class Data(val endpointId: String, val bytes: ByteArray) : TransportEvent
+    data class Error(val message: String) : TransportEvent
+}
