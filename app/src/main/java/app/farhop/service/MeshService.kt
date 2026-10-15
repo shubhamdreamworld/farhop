@@ -76,6 +76,7 @@ class MeshService : Service() {
         }
         startForegroundCompat(buildServiceNotification())
         registerPowerInputs(container)
+        container.doctor.start()
         container.engine.start()
         scope.launch { container.engine.incoming.collect { notifyIncoming(it) } }
         scope.launch { container.appForeground.collect { fg -> container.engine.updatePower { it.copy(foreground = fg) } } }

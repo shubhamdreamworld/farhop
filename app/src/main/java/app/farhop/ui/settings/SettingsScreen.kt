@@ -181,6 +181,10 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
             }
             if (advanced) GlassCard(Modifier.fillMaxWidth()) {
                 Column {
+                    app.farhop.ui.components.NetworkStatusLine(container.doctor)
+                    Spacer(Modifier.height(12.dp))
+                    Hairline()
+                    Spacer(Modifier.height(12.dp))
                     SliderRow("Message lifetime", "${s.ttlHours} h", s.ttlHours.toFloat(), 1f..336f, 0) { vm.setTtlHours(it.toInt()) }
                     Spacer(Modifier.height(10.dp))
                     SliderRow("Max relay hops", if (s.maxHops == 0) "direct only" else "${s.maxHops}", s.maxHops.toFloat(), 0f..16f, 15) { vm.setMaxHops(it.toInt()) }

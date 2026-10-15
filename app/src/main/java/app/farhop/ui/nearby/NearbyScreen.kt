@@ -124,6 +124,11 @@ fun NearbyScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Only visible while something is wrong: Bluetooth off, permission missing, radio restarting...
+                item(key = "doctor") {
+                    app.farhop.ui.components.DoctorCard(container.doctor, meshRunning = state.running, Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                }
+
                 item(key = "radar") {
                     Radar(state, byNode, Modifier.fillMaxWidth().height(290.dp).padding(bottom = 8.dp))
                 }
@@ -131,6 +136,7 @@ fun NearbyScreen(
                 // Privacy posture: by default strangers see only random presence tags.
                 item(key = "posture") {
                     GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp)) {
+                        Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -165,6 +171,7 @@ fun NearbyScreen(
                             androidx.compose.material3.TextButton(onClick = { vm.boost() }, contentPadding = PaddingValues(0.dp)) {
                                 Text("Scan continuously for 10 min", color = m.signal)
                             }
+                        }
                         }
                     }
                 }

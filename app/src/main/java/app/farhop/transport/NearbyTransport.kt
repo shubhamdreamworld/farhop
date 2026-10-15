@@ -153,9 +153,24 @@ class NearbyTransport(
     }
 
     private fun fail(stage: String, e: Exception) {
-        MeshLog.e("nearby $stage failed: ${e.message}")
+        val code = statusOf(e)
+        MeshLog.e("nearby $stage failed: $code ${e.message}")
         _state.value = TransportState.ERROR
-        _events.tryEmit(TransportEvent.Error("Nearby $stage failed: ${e.message ?: "unknown"}"))
+        _events.tryEmit(TransportEvent.Error("Nearby $stage failed: ${e.message ?: "unknown"}", code, stage))
+    }
+
+    override fun restartRadio() {
+        if (_state.value == TransportState.STOPPED) return
+        MeshLog.d("radio restart")
+        client.stopAdvertising()
+        client.stopDiscovery()
+        _discovering.value = false
+        _endpoints.update { m -> m.filterValues { it.state != LinkState.FOUND } }
+        _state.value = TransportState.STARTING
+        startAdvertising {
+            _state.value = TransportState.RUNNING
+            if (wantDiscovery) startDiscovery()
+        }
     }
 
     override fun stop() {

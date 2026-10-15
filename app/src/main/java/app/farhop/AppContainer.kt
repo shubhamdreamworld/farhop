@@ -11,6 +11,7 @@ import app.farhop.mesh.MeshEngine
 import app.farhop.security.KeystoreWrap
 import app.farhop.security.Vault
 import app.farhop.transport.NearbyTransport
+import app.farhop.transport.NetworkDoctor
 import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,8 @@ class AppContainer(context: Context) {
     val settings by lazy { SettingsRepository(app) }
     val db by lazy { MeshDatabase.build(app, vault.databaseKey()) }
     val transport by lazy { NearbyTransport(app, scope) }
+    /** Watches radios, permissions and Nearby failures; restarts the radio by itself where it can. */
+    val doctor by lazy { NetworkDoctor(app, scope, transport, wantsBackground = { settings.current().meshAutoStart }) }
     val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, localCaps = PttEngine.localCaps()) }
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }

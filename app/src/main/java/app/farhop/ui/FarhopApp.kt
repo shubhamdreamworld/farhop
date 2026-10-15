@@ -126,6 +126,10 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
         return
     }
 
+    // The connection doctor watches radios and permissions even while the mesh is off,
+    // so the Nearby screen can say *why* nothing is happening.
+    LaunchedEffect(Unit) { container.doctor.start() }
+
     // Auto-start the mesh once per process when allowed.
     LaunchedEffect(state.settings.meshAutoStart) {
         if (state.settings.meshAutoStart && !state.running && Permissions.meshGranted(context)) MeshService.start(context)

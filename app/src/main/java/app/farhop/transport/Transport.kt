@@ -40,6 +40,14 @@ interface Transport {
      */
     fun setLowPower(enabled: Boolean)
 
+    /**
+     * Stop and start advertising and discovery again, keeping existing links.
+     * The connection doctor calls this after a radio error, when Bluetooth
+     * comes back, or when a scan has gone quiet for too long. No-op while
+     * stopped.
+     */
+    fun restartRadio()
+
     fun connect(endpointId: String)
     fun disconnect(endpointId: String)
     /** Fire-and-forget; returns false if the endpoint is not connected. */
@@ -65,5 +73,6 @@ sealed interface TransportEvent {
     data class ConnectFailed(val endpointId: String, val reason: String) : TransportEvent
     data class Disconnected(val endpointId: String) : TransportEvent
     class Data(val endpointId: String, val bytes: ByteArray) : TransportEvent
-    data class Error(val message: String) : TransportEvent
+    /** [status] is the Nearby status code (-1 when unknown); [stage] is "advertise" or "discover". */
+    data class Error(val message: String, val status: Int = -1, val stage: String = "") : TransportEvent
 }
