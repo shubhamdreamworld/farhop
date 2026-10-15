@@ -1,6 +1,7 @@
 package app.farhop.identity
 
 import app.farhop.security.Crypto
+import app.farhop.util.hexToBytes
 import app.farhop.util.toHex
 
 /**
@@ -48,4 +49,22 @@ object NodeId {
 
     /** 64 hex chars of SHA-256(signing key): what users compare in person. */
     fun fingerprint(signPub: ByteArray): String = Crypto.sha256(signPub).toHex()
+
+    /**
+     * Short handle such as `#7K3P`: 20 bits of the node id in Crockford base32
+     * (no I/L/O/U, so it reads unambiguously aloud). Two people with the same
+     * display name are told apart by it; it is derived from the key, so it
+     * cannot be chosen or faked. ~1 in a million collisions among strangers;
+     * the full fingerprint remains the real identity.
+     */
+    fun handle(nodeId: ByteArray): String {
+        val bits = ((nodeId[0].toInt() and 0xFF) shl 12) or ((nodeId[1].toInt() and 0xFF) shl 4) or ((nodeId[2].toInt() and 0xFF) ushr 4)
+        val sb = StringBuilder("#")
+        for (i in 3 downTo 0) sb.append(CROCKFORD[(bits ushr (i * 5)) and 31])
+        return sb.toString()
+    }
+
+    fun handleOfHex(nodeIdHex: String): String = if (nodeIdHex.length >= 6) handle(nodeIdHex.take(6).hexToBytes() + ByteArray(13)) else "#????"
+
+    private const val CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 }

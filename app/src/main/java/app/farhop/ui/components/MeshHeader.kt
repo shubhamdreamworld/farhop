@@ -40,6 +40,7 @@ fun MeshHeader(
     state: MeshUiState,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    onSubtitleClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val m = MaterialTheme.farhop
@@ -57,7 +58,14 @@ fun MeshHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.headlineMedium)
-                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                if (subtitle != null) Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (onSubtitleClick != null) m.signal else m.textMuted,
+                    modifier = if (onSubtitleClick != null) Modifier.clickable(onClick = onSubtitleClick) else Modifier,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
             }
             val (label, color, active) = when {
                 !state.running -> Triple("Mesh off", m.textMuted, false)

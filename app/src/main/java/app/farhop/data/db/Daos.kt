@@ -18,13 +18,19 @@ interface ContactDao {
     @Query("SELECT * FROM contacts ORDER BY lastSeenAt DESC")
     fun observeAll(): Flow<List<ContactEntity>>
 
+    @Query("SELECT * FROM contacts WHERE consentMine = 1 AND consentTheirs = 1 AND blocked = 0 ORDER BY name COLLATE NOCASE ASC")
+    fun observeFriends(): Flow<List<ContactEntity>>
+
+    @Query("SELECT * FROM contacts WHERE consentMine = 1 AND consentTheirs = 1 AND blocked = 0")
+    suspend fun friends(): List<ContactEntity>
+
     @Query("SELECT * FROM contacts")
     suspend fun all(): List<ContactEntity>
 
     @Query("SELECT * FROM contacts WHERE blocked = 0")
     suspend fun allUnblocked(): List<ContactEntity>
 
-    @Query("SELECT nodeId FROM contacts WHERE verified = 1 OR accepted = 1")
+    @Query("SELECT nodeId FROM contacts WHERE verified = 1 OR (consentMine = 1 AND consentTheirs = 1)")
     suspend fun trustedIds(): List<String>
 
     @Upsert
@@ -36,8 +42,14 @@ interface ContactDao {
     @Query("UPDATE contacts SET blocked = :blocked WHERE nodeId = :id")
     suspend fun setBlocked(id: String, blocked: Boolean)
 
-    @Query("UPDATE contacts SET accepted = :accepted WHERE nodeId = :id")
-    suspend fun setAccepted(id: String, accepted: Boolean)
+    @Query("UPDATE contacts SET consentMine = 1 WHERE nodeId = :id")
+    suspend fun setConsentMine(id: String)
+
+    @Query("UPDATE contacts SET consentTheirs = 1 WHERE nodeId = :id")
+    suspend fun setConsentTheirs(id: String)
+
+    @Query("UPDATE contacts SET status = :status, statusAt = :at WHERE nodeId = :id AND statusAt < :at")
+    suspend fun setStatus(id: String, status: String?, at: Long)
 
     @Query("UPDATE contacts SET name = :name WHERE nodeId = :id")
     suspend fun rename(id: String, name: String)
@@ -55,7 +67,9 @@ data class ConversationRow(
     val name: String,
     val verified: Boolean,
     val blocked: Boolean,
-    val accepted: Boolean,
+    val consentMine: Boolean,
+    val consentTheirs: Boolean,
+    val status: String?,
     val hue: Float,
     val lastSeenAt: Long,
     val lastMessageId: String?,
@@ -66,25 +80,62 @@ data class ConversationRow(
     val unread: Int,
 )
 
+/** Last message per group, for the chat list. */
+data class GroupRow(
+    val id: String,
+    val name: String,
+    val hue: Float,
+    val joined: Boolean,
+    val invitedBy: String?,
+    val lastActivityAt: Long,
+    val memberCount: Int,
+    val lastBodyEnc: ByteArray?,
+    val lastSenderId: String?,
+    val lastOutgoing: Boolean?,
+    val lastState: Int?,
+    val lastAt: Long?,
+    val unread: Int,
+)
+
 @Dao
 interface MessageDao {
-    @Query("SELECT * FROM messages WHERE contactId = :contactId ORDER BY createdAt ASC")
+    @Query("SELECT * FROM messages WHERE contactId = :contactId AND groupId IS NULL ORDER BY createdAt ASC")
     fun observeConversation(contactId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE groupId = :groupId ORDER BY createdAt ASC")
+    fun observeGroup(groupId: String): Flow<List<MessageEntity>>
 
     @Query(
         """
-        SELECT c.nodeId, c.name, c.verified, c.blocked, c.accepted, c.hue, c.lastSeenAt,
+        SELECT c.nodeId, c.name, c.verified, c.blocked, c.consentMine, c.consentTheirs, c.status, c.hue, c.lastSeenAt,
                m.id AS lastMessageId, m.bodyEnc AS lastBodyEnc, m.outgoing AS lastOutgoing,
                m.state AS lastState, m.createdAt AS lastAt,
-               (SELECT COUNT(*) FROM messages u WHERE u.contactId = c.nodeId AND u.outgoing = 0 AND u.state = 6) AS unread
+               (SELECT COUNT(*) FROM messages u WHERE u.contactId = c.nodeId AND u.groupId IS NULL AND u.outgoing = 0 AND u.state = 6) AS unread
         FROM contacts c
         LEFT JOIN messages m ON m.id = (
-            SELECT id FROM messages WHERE contactId = c.nodeId ORDER BY createdAt DESC LIMIT 1
+            SELECT id FROM messages WHERE contactId = c.nodeId AND groupId IS NULL ORDER BY createdAt DESC LIMIT 1
         )
+        WHERE c.consentMine = 1 OR c.consentTheirs = 1
         ORDER BY COALESCE(m.createdAt, c.lastSeenAt) DESC
         """
     )
     fun observeConversations(): Flow<List<ConversationRow>>
+
+    @Query(
+        """
+        SELECT g.id, g.name, g.hue, g.joined, g.invitedBy, g.lastActivityAt,
+               (SELECT COUNT(*) FROM group_members gm WHERE gm.groupId = g.id) AS memberCount,
+               m.bodyEnc AS lastBodyEnc, m.contactId AS lastSenderId, m.outgoing AS lastOutgoing,
+               m.state AS lastState, m.createdAt AS lastAt,
+               (SELECT COUNT(*) FROM messages u WHERE u.groupId = g.id AND u.outgoing = 0 AND u.state = 6) AS unread
+        FROM groups g
+        LEFT JOIN messages m ON m.id = (
+            SELECT id FROM messages WHERE groupId = g.id ORDER BY createdAt DESC LIMIT 1
+        )
+        ORDER BY COALESCE(m.createdAt, g.lastActivityAt) DESC
+        """
+    )
+    fun observeGroupRows(): Flow<List<GroupRow>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(message: MessageEntity): Long
@@ -98,17 +149,32 @@ interface MessageDao {
     @Query("UPDATE messages SET state = :state, deliveredAt = :at WHERE id = :id")
     suspend fun setDelivered(id: String, state: Int, at: Long)
 
+    @Query("UPDATE messages SET deliveredCount = deliveredCount + 1 WHERE id = :id")
+    suspend fun bumpDelivered(id: String)
+
     @Query("UPDATE messages SET state = 4 WHERE outgoing = 1 AND state IN (0,1,2) AND expiresAt < :now")
     suspend fun expireOutgoing(now: Long): Int
 
-    @Query("UPDATE messages SET state = 3 WHERE contactId = :contactId AND outgoing = 0 AND state = 6")
+    @Query("UPDATE messages SET state = 3 WHERE contactId = :contactId AND groupId IS NULL AND outgoing = 0 AND state = 6")
     suspend fun markRead(contactId: String)
 
-    @Query("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.nodeId = m.contactId WHERE m.outgoing = 0 AND m.state = 6 AND c.accepted = 1")
+    @Query("UPDATE messages SET state = 3 WHERE groupId = :groupId AND outgoing = 0 AND state = 6")
+    suspend fun markGroupRead(groupId: String)
+
+    @Query(
+        """
+        SELECT (SELECT COUNT(*) FROM messages m JOIN contacts c ON c.nodeId = m.contactId
+                WHERE m.groupId IS NULL AND m.outgoing = 0 AND m.state = 6 AND c.consentMine = 1 AND c.consentTheirs = 1)
+             + (SELECT COUNT(*) FROM messages m JOIN groups g ON g.id = m.groupId WHERE m.outgoing = 0 AND m.state = 6 AND g.joined = 1)
+        """
+    )
     fun observeUnreadCount(): Flow<Int>
 
-    @Query("DELETE FROM messages WHERE contactId = :contactId")
+    @Query("DELETE FROM messages WHERE contactId = :contactId AND groupId IS NULL")
     suspend fun deleteConversation(contactId: String)
+
+    @Query("DELETE FROM messages WHERE groupId = :groupId")
+    suspend fun deleteGroupMessages(groupId: String)
 }
 
 @Dao
@@ -250,4 +316,61 @@ interface ChainDao {
 
     @Query("SELECT COUNT(*) FROM chains WHERE contactId = :contactId")
     fun observeCountFor(contactId: String): Flow<Int>
+}
+
+@Dao
+interface GroupDao {
+    @Query("SELECT * FROM groups WHERE id = :id")
+    suspend fun get(id: String): GroupEntity?
+
+    @Query("SELECT * FROM groups WHERE id = :id")
+    fun observe(id: String): Flow<GroupEntity?>
+
+    @Query("SELECT * FROM groups ORDER BY lastActivityAt DESC")
+    fun observeAll(): Flow<List<GroupEntity>>
+
+    @Upsert
+    suspend fun upsert(group: GroupEntity)
+
+    @Query("UPDATE groups SET joined = :joined WHERE id = :id")
+    suspend fun setJoined(id: String, joined: Boolean)
+
+    @Query("UPDATE groups SET lastActivityAt = :at WHERE id = :id AND lastActivityAt < :at")
+    suspend fun touch(id: String, at: Long)
+
+    @Query("DELETE FROM groups WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId ORDER BY name COLLATE NOCASE ASC")
+    suspend fun members(groupId: String): List<GroupMemberEntity>
+
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId ORDER BY name COLLATE NOCASE ASC")
+    fun observeMembers(groupId: String): Flow<List<GroupMemberEntity>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM group_members WHERE groupId = :groupId AND nodeId = :nodeId)")
+    suspend fun isMember(groupId: String, nodeId: String): Boolean
+
+    @Upsert
+    suspend fun upsertMember(member: GroupMemberEntity)
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId AND nodeId = :nodeId")
+    suspend fun removeMember(groupId: String, nodeId: String)
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId")
+    suspend fun clearMembers(groupId: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDelivery(d: GroupDeliveryEntity)
+
+    @Query("SELECT * FROM group_delivery WHERE bundleId = :bundleId")
+    suspend fun delivery(bundleId: String): GroupDeliveryEntity?
+
+    @Query("UPDATE group_delivery SET delivered = 1 WHERE bundleId = :bundleId AND delivered = 0")
+    suspend fun markDelivered(bundleId: String): Int
+
+    @Query("SELECT COUNT(*) FROM group_delivery WHERE messageId = :messageId")
+    suspend fun deliveryTargets(messageId: String): Int
+
+    @Query("SELECT COUNT(*) FROM group_delivery WHERE messageId = :messageId AND delivered = 1")
+    suspend fun deliveredCount(messageId: String): Int
 }

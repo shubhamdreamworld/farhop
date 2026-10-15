@@ -169,22 +169,53 @@ fun NearbyScreen(
                     }
                 }
 
+                // The trap a first-time user falls into: phones linked, nobody visible.
+                val hidden = state.anonymousLinks.size
+                if (hidden > 0) {
+                    item(key = "hidden") {
+                        GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp), tone = m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f)) {
+                            Column {
+                                Text(
+                                    if (hidden == 1) "1 Farhop phone is nearby but hidden" else "$hidden Farhop phones are nearby but hidden",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    if (state.settings.discoverable) "You're discoverable; they aren't. Ask them to tap Be discoverable on their Nearby screen, or scan each other's codes."
+                                    else "You're carrying each other's sealed messages, but neither phone shows a name. Turn on Be discoverable on both phones to see each other and send a friend request — or scan each other's codes.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = m.textMuted,
+                                )
+                                if (!state.settings.discoverable) {
+                                    androidx.compose.material3.TextButton(onClick = { vm.setDiscoverable(true) }, contentPadding = PaddingValues(0.dp)) {
+                                        Text("Be discoverable now", color = m.signal, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val linked = state.authenticatedLinks
                 if (linked.isNotEmpty()) {
                     item(key = "linked-label") { SectionLabel("Linked") }
                     items(linked, key = { it.endpointId }) { link ->
                         val c = link.nodeId?.let { byNode[it] }
                         PeerRow(
-                            name = c?.name ?: link.peerName ?: "Unknown",
+                            name = (c?.name ?: link.peerName ?: "Unknown") + "  " + (link.nodeId?.let { app.farhop.identity.NodeId.handleOfHex(it) } ?: ""),
                             hue = c?.hue ?: 180f,
                             verified = c?.verified == true,
                             live = true,
                             detail = buildString {
-                                append("Direct link")
-                                if (link.peerRelays) append(" · relays") else append(" · no relay")
+                                when {
+                                    c?.mutual == true -> append("Friend · linked")
+                                    c?.consentTheirs == true -> append("Wants to be friends · tap to accept")
+                                    c?.consentMine == true -> append("Request sent · linked")
+                                    else -> append("Linked · not friends yet · tap to add")
+                                }
+                                if (!c?.status.isNullOrBlank()) append(" · ${c?.status}")
                                 if (link.bundlesSent + link.bundlesReceived > 0) append(" · ↑${link.bundlesSent} ↓${link.bundlesReceived}")
                             },
-                            onClick = { link.nodeId?.let(onOpenChat) },
+                            onClick = { link.nodeId?.let { if (c?.mutual == true) onOpenChat(it) else onOpenContact(it) } },
                             onLong = { link.nodeId?.let(onOpenContact) },
                         )
                     }
@@ -231,12 +262,21 @@ fun NearbyScreen(
                     item(key = "known-label") { SectionLabel("Known · out of range") }
                     items(known, key = { "c-" + it.nodeId }) { c ->
                         PeerRow(
-                            name = c.name,
+                            name = c.name + "  " + app.farhop.identity.NodeId.handleOfHex(c.nodeId),
                             hue = c.hue,
                             verified = c.verified,
                             live = false,
-                            detail = (if (c.blocked) "Blocked · " else "") + "Last seen ${formatRelative(c.lastSeenAt)}",
-                            onClick = { onOpenChat(c.nodeId) },
+                            detail = buildString {
+                                when {
+                                    c.blocked -> append("Blocked")
+                                    c.mutual -> append("Friend")
+                                    c.consentTheirs -> append("Wants to be friends")
+                                    c.consentMine -> append("Request sent")
+                                    else -> append("Not friends")
+                                }
+                                append(" · last seen ${formatRelative(c.lastSeenAt)}")
+                            },
+                            onClick = { if (c.mutual) onOpenChat(c.nodeId) else onOpenContact(c.nodeId) },
                             onLong = { onOpenContact(c.nodeId) },
                         )
                     }

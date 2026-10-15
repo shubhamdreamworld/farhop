@@ -28,16 +28,24 @@ Then:
 
 That's it. The green capsule at the top says **Listening**.
 
-## 3. Add a friend (once, in person)
+## 3. Add a friend (both must say yes)
 
 Both of you open Farhop and stand together.
 
 1. Tap the green **+ person** button (Chats or Nearby screen) → **Add a friend**.
-2. One of you taps **Show my code**; the other taps **Scan their code** and points the camera at it.
-3. Done — the names appear in each other's Chats. From now on your phones recognise each other anywhere.
+2. One of you taps **Show my code**; the other taps **Scan their code** and points the camera at it. Scanning sends a **friend request**.
+3. The other person taps **Accept** (or simply scans your code back — then it's instant). Now the chat is open on both phones.
 
-Nobody else can see that you two know each other, and strangers cannot message
-you unless you switch on **Discoverable** in Settings.
+Everyone is shown as a name plus a short code, e.g. **Asha #7K3P**, so two people
+with the same name are never confused. **Nobody can message you until you have
+both agreed** — a stranger can only send a request, which you accept or ignore.
+
+**"1 relaying" at the top but nobody listed?** Your phones are linked but don't
+know each other yet. Scan codes, or turn on **Settings → Discoverable to new
+people** on **both** phones — then names appear and you can send a request.
+
+Groups: **Add friend → Create a group**, pick friends, they accept an invite.
+Status: tap your name on the Chats screen (Available / Busy / your own words).
 
 ## 4. Message
 

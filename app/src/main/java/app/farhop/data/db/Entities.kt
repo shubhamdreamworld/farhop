@@ -13,7 +13,12 @@ object MetVia {
     const val RELAY = 2
 }
 
-/** A peer we have met (over a link, through a relay, or by scanning a QR). */
+/**
+ * A peer we know of. Nobody can message anyone until consent is *mutual*:
+ * [consentMine] (I added / accepted them) and [consentTheirs] (they added /
+ * accepted me). Scanning a code sets mine and sends them a request; accepting
+ * a request sets mine and tells them; both scanning each other is instant.
+ */
 @Entity(tableName = "contacts")
 data class ContactEntity(
     @PrimaryKey val nodeId: String,
@@ -33,10 +38,15 @@ data class ContactEntity(
     val kemPub: ByteArray? = null,
     /** SHA-256 of the KEM key from a QR card, to check the Hello against. */
     val kemHash: ByteArray? = null,
-    /** False for people who introduced themselves and have not been accepted yet. */
-    val accepted: Boolean = true,
+    val consentMine: Boolean = false,
+    val consentTheirs: Boolean = false,
     val metVia: Int = MetVia.LINK,
-)
+    /** Their last status line, if they shared one. */
+    val status: String? = null,
+    val statusAt: Long = 0,
+) {
+    val mutual: Boolean get() = consentMine && consentTheirs
+}
 
 object MessageState {
     const val QUEUED = 0
@@ -50,11 +60,12 @@ object MessageState {
 
 @Entity(
     tableName = "messages",
-    indices = [Index("contactId", "createdAt")],
+    indices = [Index("contactId", "createdAt"), Index("groupId", "createdAt")],
 )
 data class MessageEntity(
-    /** Equals the bundle id (hex) so acks can be matched. */
+    /** Equals the bundle id (hex) for 1:1 messages; a random id for group messages (see [GroupDeliveryEntity]). */
     @PrimaryKey val id: String,
+    /** The other party for 1:1 messages; the *sender* for group messages. */
     val contactId: String,
     val outgoing: Boolean,
     /** Body encrypted at rest with the storage Keystore key. */
@@ -64,6 +75,10 @@ data class MessageEntity(
     val kind: Int,
     val expiresAt: Long,
     val deliveredAt: Long? = null,
+    /** Set for group messages. */
+    val groupId: String? = null,
+    /** Group messages: how many members have acknowledged. */
+    val deliveredCount: Int = 0,
 )
 
 object BundleState {
@@ -140,4 +155,41 @@ data class SessionChainEntity(
     val period: Long,
     val createdAt: Long,
     val lastUsedAt: Long,
+)
+
+/**
+ * A small private group. Messages fan out as one sealed bundle per member, so
+ * relays see N bundles and never a group key. [joined] is false while an
+ * invite is waiting for this user's consent.
+ */
+@Entity(tableName = "groups")
+data class GroupEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val creatorId: String,
+    val createdAt: Long,
+    val joined: Boolean,
+    val hue: Float,
+    val lastActivityAt: Long,
+    /** Who invited us (node id), for the invite card. */
+    val invitedBy: String? = null,
+)
+
+@Entity(tableName = "group_members", primaryKeys = ["groupId", "nodeId"], indices = [Index("groupId")])
+data class GroupMemberEntity(
+    val groupId: String,
+    val nodeId: String,
+    val name: String,
+    val signPub: ByteArray,
+    val dhPub: ByteArray,
+    val kemHash: ByteArray? = null,
+)
+
+/** Maps each per-member bundle of a group message back to the message, for delivery counts. */
+@Entity(tableName = "group_delivery", indices = [Index("messageId")])
+data class GroupDeliveryEntity(
+    @PrimaryKey val bundleId: String,
+    val messageId: String,
+    val memberId: String,
+    val delivered: Boolean = false,
 )

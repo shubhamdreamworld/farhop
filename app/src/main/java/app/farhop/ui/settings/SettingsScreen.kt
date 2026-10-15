@@ -60,7 +60,9 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
     val s = state.settings
     var showCode by remember { mutableStateOf(false) }
     var showAddFriend by remember { mutableStateOf(false) }
+    var showStatus by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
     var advanced by remember { mutableStateOf(false) }
     val keystore = remember { vm.keystoreLevel() }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -80,8 +82,17 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                             Avatar(name = me.name, hue = app.farhop.mesh.MeshEngine.hueOf(me.nodeIdHex), size = 56.dp)
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(me.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clickable { renaming = true })
-                                Text("Tap name to change", style = MaterialTheme.typography.bodySmall, color = m.textFaint)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(me.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clickable { renaming = true })
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(app.farhop.identity.NodeId.handle(me.nodeId), style = MaterialTheme.typography.titleSmall, color = m.textFaint)
+                                }
+                                Text(
+                                    s.statusText.ifBlank { "Tap to set a status" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (s.statusText.isBlank()) m.textFaint else m.signal,
+                                    modifier = Modifier.clickable { showStatus = true },
+                                )
                             }
                             TextButton(onClick = { showCode = true }) { Text("My code", color = m.signal) }
                         }
@@ -211,6 +222,7 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
 
     if (showCode) state.identity?.let { MyCodeSheet(it) { showCode = false } }
     if (showAddFriend) app.farhop.ui.components.AddFriendSheet(container, state.identity) { showAddFriend = false }
+    if (showStatus) app.farhop.ui.components.StatusSheet(s.statusText, onSet = { v -> uiScope.launch { container.messages.setStatus(v) } }) { showStatus = false }
     if (renaming) {
         var name by remember { mutableStateOf(state.identity?.name ?: "") }
         AlertDialog(

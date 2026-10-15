@@ -133,18 +133,22 @@ class MeshService : Service() {
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_CONTACT_ID, m.contactId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val title = when {
-            !m.accepted -> "New message request"
-            settings.privateNotifications -> getString(R.string.notification_new_message)
-            else -> m.contactName
+        val private = settings.privateNotifications
+        val (title, text) = when (m.kind) {
+            app.farhop.mesh.IncomingKind.REQUEST -> "Friend request" to (if (private) "Someone nearby wants to be friends" else "${m.contactName} wants to be friends")
+            app.farhop.mesh.IncomingKind.ACCEPTED -> "You're now friends" to (if (private) "A request was accepted" else "${m.contactName} accepted your request")
+            app.farhop.mesh.IncomingKind.GROUP_INVITE -> "Group invite" to (if (private) "You were invited to a group" else "${m.contactName} invited you to ${m.groupName}")
+            app.farhop.mesh.IncomingKind.GROUP_MESSAGE -> (if (private) getString(R.string.notification_new_message) else m.groupName ?: "Group") to (if (private) "Open Farhop to read it" else "${m.contactName}: new message")
+            else -> (if (private) getString(R.string.notification_new_message) else m.contactName) to (if (private) "Open Farhop to read it" else "New encrypted message")
         }
+        val quiet = m.kind == app.farhop.mesh.IncomingKind.REQUEST || m.kind == app.farhop.mesh.IncomingKind.GROUP_INVITE
         val n = NotificationCompat.Builder(this, MeshApp.CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
-            .setContentText(if (settings.privateNotifications || !m.accepted) "Open Farhop to read it" else "New encrypted message")
+            .setContentText(text)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setSilent(!m.accepted)
+            .setSilent(quiet)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()

@@ -45,6 +45,8 @@ data class MeshSettings(
     val powerMode: Int = PowerMode.AUTO,
     /** Initial spray copies for binary Spray-and-Wait (1 = direct delivery only). */
     val sprayCopies: Int = 4,
+    /** My status line, shown to friends ("Available", "Busy", anything short). */
+    val statusText: String = "",
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -64,6 +66,7 @@ class SettingsRepository(private val context: Context) {
         val discoverable = booleanPreferencesKey("discoverable")
         val powerMode = intPreferencesKey("power_mode")
         val spray = intPreferencesKey("spray_copies")
+        val status = stringPreferencesKey("status_text")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -81,6 +84,7 @@ class SettingsRepository(private val context: Context) {
             discoverable = p[K.discoverable] ?: d.discoverable,
             powerMode = p[K.powerMode] ?: d.powerMode,
             sprayCopies = p[K.spray] ?: d.sprayCopies,
+            statusText = p[K.status] ?: d.statusText,
         )
     }
 
@@ -98,4 +102,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDiscoverable(v: Boolean) = context.store.edit { it[K.discoverable] = v }
     suspend fun setPowerMode(v: Int) = context.store.edit { it[K.powerMode] = v.coerceIn(0, 2) }
     suspend fun setSprayCopies(v: Int) = context.store.edit { it[K.spray] = v.coerceIn(1, 8) }
+    suspend fun setStatusText(v: String) = context.store.edit { it[K.status] = v.trim().take(MAX_STATUS_CHARS) }
+
+    companion object {
+        const val MAX_STATUS_CHARS = 60
+    }
 }

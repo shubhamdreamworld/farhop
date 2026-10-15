@@ -92,7 +92,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
     // Everyone we can talk to: linked contacts first, then the rest by recency. Blocked contacts stay out.
     val entries = remember(contacts, links) {
         val linked = links.mapNotNull { it.nodeId }.toSet()
-        contacts.filter { !it.blocked }.sortedWith(compareByDescending<app.farhop.data.db.ContactEntity> { it.nodeId in linked }.thenByDescending { it.lastSeenAt })
+        contacts.filter { !it.blocked && it.mutual }.sortedWith(compareByDescending<app.farhop.data.db.ContactEntity> { it.nodeId in linked }.thenByDescending { it.lastSeenAt })
     }
     var selected by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(entries) {
@@ -117,8 +117,8 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
         if (entries.isEmpty()) {
             EmptyState(
                 icon = Icons.Rounded.SettingsVoice,
-                title = "No one to talk to yet",
-                body = "Link with another Farhop phone once. From then on you can hold to talk when they are in range, and your words travel as a text message when they are not.",
+                title = "No friends to talk to yet",
+                body = "Add a friend first (Chats → +). Once you're both friends you can hold to talk when they're in range, and your words travel as a text message when they're not.",
                 modifier = Modifier.weight(1f),
             )
             return@Column

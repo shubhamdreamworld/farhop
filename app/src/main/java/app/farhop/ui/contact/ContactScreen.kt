@@ -107,11 +107,30 @@ fun ContactScreen(
                 Avatar(name = c.name, hue = c.hue, size = 92.dp, verified = c.verified, live = live)
                 Spacer(Modifier.height(14.dp))
                 Text(c.name, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.clickable { renaming = true })
+                Text(NodeId.handleOfHex(c.nodeId), style = MaterialTheme.typography.titleSmall, color = m.textFaint)
+                if (!c.status.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(c.status, style = MaterialTheme.typography.bodyMedium, color = m.signal)
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        c.blocked -> Pill("Blocked", m.danger)
+                        c.mutual -> Pill("Friends", m.signal)
+                        c.consentTheirs -> Pill("Wants to be friends", m.queued)
+                        c.consentMine -> Pill("Request sent", m.textMuted)
+                        else -> Pill("Not friends", m.textMuted)
+                    }
                     if (c.verified) Pill("Verified in person", m.verified, icon = Icons.Rounded.Verified) else Pill("Not verified", m.queued)
-                    if (live) Pill("Linked now", m.signal) else Pill("Out of range", m.textMuted)
-                    if (c.blocked) Pill("Blocked", m.danger)
+                    if (live) Pill("Linked now", m.signal)
+                }
+                if (!c.mutual && !c.blocked) {
+                    Spacer(Modifier.height(14.dp))
+                    app.farhop.ui.onboarding.PrimaryButton(
+                        text = if (c.consentTheirs) "Accept friend request" else if (c.consentMine) "Request sent · waiting" else "Add friend",
+                        enabled = !c.consentMine || c.consentTheirs,
+                        onClick = { scope.launch { container.messages.befriend(contactId); snackbar.showSnackbar(if (c.consentTheirs) "You're now friends" else "Request sent") } },
+                    )
                 }
                 Spacer(Modifier.height(22.dp))
 
@@ -123,7 +142,7 @@ fun ContactScreen(
                             val card = Qr.decodeCard(raw)
                             val me = state.identity ?: return@launch
                             val msg = when (val r = if (card == null) MessagesRepository.ImportResult.Invalid else container.messages.importCard(card, me.signPub)) {
-                                is MessagesRepository.ImportResult.Added -> if (r.contactId == contactId) "${c.name} verified ✓" else "That code belongs to ${card?.name}, saved as a new contact"
+                                is MessagesRepository.ImportResult.Added -> if (r.contactId == contactId) (if (r.mutual) "${c.name} verified — you're friends ✓" else "${c.name} verified · request sent") else "That code belongs to ${card?.name}; request sent to them instead"
                                 is MessagesRepository.ImportResult.KeyMismatch -> "⚠ This code's key does not match the ${r.existingName} you know"
                                 MessagesRepository.ImportResult.Invalid -> "That isn't a Farhop code"
                                 MessagesRepository.ImportResult.Self -> "That's your own code"
@@ -254,7 +273,7 @@ fun MyCodeSheet(me: LocalIdentity, onDismiss: () -> Unit) {
                 Image(bitmap.asImageBitmap(), contentDescription = "QR code with your public keys", modifier = Modifier.size(240.dp))
             }
             Spacer(Modifier.height(16.dp))
-            Text(me.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${me.name}  ${NodeId.handle(me.nodeId)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
                 me.fingerprint.groupedFingerprint(),

@@ -1,11 +1,15 @@
 package app.farhop.mesh
 
+import app.farhop.data.MeshSettings
 import app.farhop.data.SettingsRepository
 import app.farhop.data.db.BundleEntity
 import app.farhop.data.db.BundleOrigin
 import app.farhop.data.db.BundleState
 import app.farhop.data.db.ContactEntity
 import app.farhop.data.db.EncounterEntity
+import app.farhop.data.db.GroupDeliveryEntity
+import app.farhop.data.db.GroupEntity
+import app.farhop.data.db.GroupMemberEntity
 import app.farhop.data.db.HandoffEntity
 import app.farhop.data.db.MeshDatabase
 import app.farhop.data.db.MessageEntity
@@ -19,9 +23,12 @@ import app.farhop.protocol.Bloom
 import app.farhop.protocol.Bundle
 import app.farhop.protocol.BundleCodec
 import app.farhop.protocol.BundleKind
+import app.farhop.protocol.BundleMode
 import app.farhop.protocol.Frame
 import app.farhop.protocol.FrameType
+import app.farhop.protocol.GroupCard
 import app.farhop.protocol.HelloBody
+import app.farhop.protocol.MemberCard
 import app.farhop.protocol.Payload
 import app.farhop.protocol.Presence
 import app.farhop.protocol.Probe
@@ -45,7 +52,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -69,19 +79,37 @@ data class LinkInfo(
     val peerCaps: List<String> = emptyList(),
     /** True when the peer was recognised through private presence tags (a known contact). */
     val matchedContact: Boolean = false,
+    /** Consent is mutual: chat and voice are allowed. */
+    val friend: Boolean = false,
 )
 
-class IncomingMessage(val contactId: String, val contactName: String, val messageId: String, val accepted: Boolean)
+object IncomingKind {
+    const val MESSAGE = 0
+    const val REQUEST = 1
+    const val ACCEPTED = 2
+    const val GROUP_INVITE = 3
+    const val GROUP_MESSAGE = 4
+}
+
+class IncomingMessage(
+    val contactId: String,
+    val contactName: String,
+    val messageId: String?,
+    val kind: Int,
+    val groupId: String? = null,
+    val groupName: String? = null,
+)
 
 /** One decrypted PTT frame. [data] is PCM or an Opus packet depending on [codec]. */
 class IncomingVoice(val endpointId: String, val talk: Int, val seq: Long, val flags: Int, val codec: Int, val data: ByteArray)
 
 /**
  * The heart of the app: owns links, recognises contacts privately, authenticates
- * peers, stores bundles, forwards them (binary spray-and-wait over
- * store-carry-forward), delivers the ones addressed to us, moves voice frames
- * and runs the battery policy. Transport events are handled sequentially so
- * link state needs no finer locking than [linksMutex].
+ * peers, enforces mutual consent, stores bundles, forwards them (binary
+ * spray-and-wait over store-carry-forward), delivers the ones addressed to us,
+ * fans out group messages and status, moves voice frames and runs the battery
+ * policy. Transport events are handled sequentially so link state needs no
+ * finer locking than [linksMutex].
  */
 class MeshEngine(
     private val scope: CoroutineScope,
@@ -111,6 +139,7 @@ class MeshEngine(
         var authenticated = false
         var anonymous = false
         var nodeId: String? = null
+        var friend = false
         var voiceKey: ByteArray? = null
         var talkBase: Int = 0
         var peerHave: Bloom? = null
@@ -118,13 +147,23 @@ class MeshEngine(
         var sent = 0
         var received = 0
         var pushed = 0
+        var lastProbeSentAt = 0L
         val lastSeqByTalk = HashMap<Int, Long>()
+
+        /** Forget the handshake so a fresh PROBE can upgrade an anonymous link to an identified one. */
+        fun resetHandshake() {
+            theirProbe = null; matched = null; pairKey = null
+            helloSent = false; relayHelloSent = false; hello = null
+        }
 
         /** Identity used for handoff bookkeeping and quotas: node id, or a per-session token for anonymous links. */
         val peerKey: String get() = nodeId ?: "anon:$endpointId"
         val peerRelays: Boolean get() = hello?.relay ?: theirProbe?.relay ?: false
         val ready: Boolean get() = authenticated || anonymous
     }
+
+    /** Who a bundle is sealed for. Contacts and group members both reduce to this. */
+    private class Target(val nodeId: String, val signPub: ByteArray, val dhPub: ByteArray, val kemPub: ByteArray?)
 
     private val linkMap = HashMap<String, Link>()
     private val linksMutex = Mutex()
@@ -162,6 +201,7 @@ class MeshEngine(
     private var eventJob: Job? = null
     private var maintenanceJob: Job? = null
     private var powerJob: Job? = null
+    private var settingsJob: Job? = null
 
     // ---- lifecycle ----------------------------------------------------------
 
@@ -172,6 +212,10 @@ class MeshEngine(
         eventJob = scope.launch { transport.events.collect { handle(it) } }
         maintenanceJob = scope.launch { maintenanceLoop() }
         powerJob = scope.launch { powerLoop() }
+        // Flipping "discoverable" must re-run the handshake on links that are still anonymous.
+        settingsJob = scope.launch {
+            settingsRepo.settings.map { it.discoverable }.distinctUntilChanged().drop(1).collect { reprobe() }
+        }
         lastNameEpoch = Presence.epoch()
         transport.start(randomName())
         MeshLog.d("engine started as ${MeshLog.short(me.nodeIdHex)}")
@@ -182,6 +226,7 @@ class MeshEngine(
         eventJob?.cancel(); eventJob = null
         maintenanceJob?.cancel(); maintenanceJob = null
         powerJob?.cancel(); powerJob = null
+        settingsJob?.cancel(); settingsJob = null
         scope.launch {
             linksMutex.withLock {
                 linkMap.values.forEach { recordEncounter(it) }
@@ -247,7 +292,6 @@ class MeshEngine(
                     emptyCycles = if (foundSinceWindowStart > 0 || anyLinks) 0 else emptyCycles + 1
                     transport.setDiscovery(false)
                     val off = PowerPolicy.jitter(PowerPolicy.schedule(tier, emptyCycles).offMs, Math.random())
-                    // Wake early if the inputs change (charger plugged in, screen on, boost).
                     val end = System.currentTimeMillis() + off
                     while (System.currentTimeMillis() < end && scope.isActive) {
                         delay(POWER_TICK_MS.coerceAtMost(end - System.currentTimeMillis()).coerceAtLeast(50))
@@ -288,6 +332,10 @@ class MeshEngine(
             linkMap[e.endpointId] = link
             publishLinks()
         }
+        sendProbe(me, link)
+    }
+
+    private suspend fun sendProbe(me: LocalIdentity, link: Link) {
         val settings = settingsRepo.current()
         val epoch = Presence.epoch()
         val tags = ArrayList<ByteArray>()
@@ -301,7 +349,25 @@ class MeshEngine(
             open = settings.discoverable,
             relay = settings.relayEnabled,
         )
+        link.lastProbeSentAt = System.currentTimeMillis()
         send(link, Frame(t = FrameType.PROBE, probe = probe))
+    }
+
+    /**
+     * Re-runs the handshake on every link that is not yet identified — after
+     * "discoverable" changes or a friend is added — so an anonymous relay link
+     * to someone we now know (or who may now see us) upgrades without waiting
+     * for a reconnect. Links stay up and keep moving bundles meanwhile.
+     */
+    fun reprobe() {
+        val me = identityStore.current ?: return
+        scope.launch {
+            val targets = linksMutex.withLock { linkMap.values.filter { !it.authenticated }.toList() }
+            for (l in targets) {
+                l.resetHandshake()
+                sendProbe(me, l)
+            }
+        }
     }
 
     private suspend fun onDisconnected(endpointId: String) {
@@ -323,7 +389,7 @@ class MeshEngine(
             FrameType.SUMMARY -> if (link.ready) frame.summary?.let { onSummary(link, it) }
             FrameType.BUNDLE -> if (link.ready) frame.bundle?.let { onBundle(me, link, it) }
             FrameType.HAVE -> if (link.ready) frame.have?.let { onHave(link, it) }
-            FrameType.VOICE -> if (link.authenticated) frame.voice?.let { onVoice(link, it) }
+            FrameType.VOICE -> if (link.authenticated && link.friend) frame.voice?.let { onVoice(link, it) }
             FrameType.PING -> Unit
         }
     }
@@ -331,7 +397,13 @@ class MeshEngine(
     // ---- link setup: probe → hello/auth or relay-only ----------------------
 
     private suspend fun onProbe(me: LocalIdentity, link: Link, probe: Probe) {
-        if (link.theirProbe != null) return
+        if (link.theirProbe != null) {
+            // A second PROBE on an identified link is noise; on an anonymous link it is the
+            // peer asking to redo the handshake (it changed a setting or added us).
+            if (link.authenticated) return
+            link.resetHandshake()
+            if (System.currentTimeMillis() - link.lastProbeSentAt > REPROBE_REPLY_GAP_MS) sendProbe(me, link)
+        }
         if (probe.nonce.size != 32 || probe.tags.size % Presence.TAG_BYTES != 0 || probe.tags.size > Presence.MAX_TAGS * Presence.TAG_BYTES) {
             transport.disconnect(link.endpointId); return
         }
@@ -341,7 +413,6 @@ class MeshEngine(
         link.theirProbe = probe
         val settings = settingsRepo.current()
 
-        // Do any of the peer's tags belong to one of our contacts?
         val theirs = HashSet<Long>()
         probe.tagList().forEach { theirs += Presence.key(it) }
         var match: ContactEntity? = null
@@ -356,45 +427,40 @@ class MeshEngine(
             match != null -> {
                 link.matched = match
                 link.pairKey = pairKey
-                sendSealedHello(me, link, match, pairKey!!, settings.relayEnabled)
+                sendSealedHello(me, link, match, pairKey!!, settings)
             }
-            settings.discoverable && probe.open -> {
-                sendClearHello(me, link, settings.relayEnabled)
-            }
-            settings.relayEnabled && probe.relay -> {
-                sendRelayHello(link)
-            }
-            else -> {
-                // Nothing to do together: a stranger who is not relaying and not open.
-                transport.disconnect(link.endpointId)
-            }
+            settings.discoverable && probe.open -> sendClearHello(me, link, settings)
+            settings.relayEnabled && probe.relay -> sendRelayHello(link)
+            else -> transport.disconnect(link.endpointId)
         }
     }
 
-    private fun helloBody(me: LocalIdentity, link: Link, relay: Boolean) = HelloBody(
+    private fun helloBody(me: LocalIdentity, link: Link, settings: MeshSettings) = HelloBody(
         signPub = me.signPub,
         dhPub = me.dhPub,
         kemPub = me.kemPub,
         ephPub = link.myEph.pub,
         name = me.name.take(MAX_NAME_CHARS),
-        relay = relay,
+        relay = settings.relayEnabled,
         caps = (localCaps + VoiceCodec.CAP_PCM16).distinct(),
+        status = settings.statusText.take(SettingsRepository.MAX_STATUS_CHARS),
     )
 
-    private fun sendSealedHello(me: LocalIdentity, link: Link, contact: ContactEntity, pairKey: ByteArray, relay: Boolean) {
+    private fun sendSealedHello(me: LocalIdentity, link: Link, contact: ContactEntity, pairKey: ByteArray, settings: MeshSettings) {
         if (link.helloSent) return
         val theirNonce = link.theirProbe?.nonce ?: return
         val key = Presence.helloKey(pairKey, link.myNonce, theirNonce)
         val nonce = Crypto.counterNonce(LinkAuth.helloStream(me.signPub, contact.signPub), 0)
-        val ct = Crypto.seal(key, nonce, link.myNonce + theirNonce, Wire.encodeHello(helloBody(me, link, relay)))
+        val ct = Crypto.seal(key, nonce, link.myNonce + theirNonce, Wire.encodeHello(helloBody(me, link, settings)))
         link.helloSent = true
         send(link, Frame(t = FrameType.HELLO, helloEnc = ct))
     }
 
-    private fun sendClearHello(me: LocalIdentity, link: Link, relay: Boolean) {
+    private fun sendClearHello(me: LocalIdentity, link: Link, settings: MeshSettings) {
         if (link.helloSent) return
         link.helloSent = true
-        send(link, Frame(t = FrameType.HELLO, hello = helloBody(me, link, relay)))
+        // Strangers do not get our status line.
+        send(link, Frame(t = FrameType.HELLO, hello = helloBody(me, link, settings.copy(statusText = ""))))
     }
 
     private fun sendRelayHello(link: Link) {
@@ -404,12 +470,12 @@ class MeshEngine(
     }
 
     private suspend fun onHelloFrame(me: LocalIdentity, link: Link, frame: Frame) {
-        if (link.hello != null || link.anonymous) return
+        if (link.hello != null) return
         val theirNonce = link.theirProbe?.nonce ?: return
         val settings = settingsRepo.current()
         val body: HelloBody = when {
             frame.helloEnc != null -> {
-                val contact = link.matched ?: return // can't read it; the peer knows us but we don't know them
+                val contact = link.matched ?: return
                 val key = Presence.helloKey(link.pairKey!!, link.myNonce, theirNonce)
                 val nonce = Crypto.counterNonce(LinkAuth.helloStream(contact.signPub, me.signPub), 0)
                 val plain = Crypto.open(key, nonce, theirNonce + link.myNonce, frame.helloEnc) ?: run {
@@ -423,7 +489,6 @@ class MeshEngine(
             }
             frame.hello != null -> {
                 if (!settings.discoverable) {
-                    // We are not meeting strangers; offer to relay instead.
                     if (settings.relayEnabled && link.theirProbe?.relay == true) sendRelayHello(link) else transport.disconnect(link.endpointId)
                     return
                 }
@@ -442,8 +507,7 @@ class MeshEngine(
         link.hello = body
         link.nodeId = nodeId
         if (!link.helloSent) {
-            // The peer matched us but we had no tag for them (they scanned our code): answer in clear only if open.
-            if (settings.discoverable) sendClearHello(me, link, settings.relayEnabled) else { sendRelayHello(link); link.hello = null; link.nodeId = null; return }
+            if (settings.discoverable) sendClearHello(me, link, settings) else { sendRelayHello(link); link.hello = null; link.nodeId = null; return }
         }
         send(link, Frame(t = FrameType.AUTH, auth = Auth(LinkAuth.sign(me, link.myNonce, link.myEph.pub, theirNonce, body.signPub))))
     }
@@ -458,11 +522,13 @@ class MeshEngine(
             return
         }
         link.authenticated = true
+        link.anonymous = false
         val secrets = LinkAuth.secrets(me, link.myNonce, link.myEph.priv, theirNonce, hello)
         link.voiceKey = secrets.voiceKey
         link.talkBase = LinkAuth.talkIdBase(me, hello.signPub)
         val contactId = link.nodeId!!
-        upsertContactFromHello(hello, matched = link.matched != null)
+        val contact = upsertContactFromHello(hello)
+        link.friend = contact.mutual
         chains.establish(contactId, secrets.root)
         linksMutex.withLock { publishLinks() }
         MeshLog.d("link ${MeshLog.short(link.endpointId)} authenticated as ${MeshLog.short(contactId)}")
@@ -474,7 +540,12 @@ class MeshEngine(
         if (link.authenticated) return
         val settings = settingsRepo.current()
         if (!settings.relayEnabled) { transport.disconnect(link.endpointId); return }
-        if (!link.anonymous) {
+        if (link.anonymous) {
+            // Peer re-confirmed relay-only after a re-probe; nothing to redo.
+            if (!link.relayHelloSent) sendRelayHello(link)
+            return
+        }
+        run {
             link.anonymous = true
             link.hello = null
             link.nodeId = null
@@ -486,35 +557,33 @@ class MeshEngine(
         }
     }
 
-    private suspend fun upsertContactFromHello(hello: HelloBody, matched: Boolean) {
+    private suspend fun upsertContactFromHello(hello: HelloBody): ContactEntity {
         val nodeId = NodeId.of(hello.signPub).toHex()
         val now = System.currentTimeMillis()
         val existing = db.contacts().get(nodeId)
         val name = hello.name.trim().take(MAX_NAME_CHARS).ifEmpty { "Unnamed" }
         val kemHash = Crypto.sha256(hello.kemPub)
-        if (existing == null) {
-            db.contacts().upsert(
-                ContactEntity(
-                    nodeId, name, hello.signPub, hello.dhPub, verified = false, blocked = false,
-                    firstSeenAt = now, lastSeenAt = now, hue = hueOf(nodeId),
-                    kemPub = hello.kemPub, kemHash = kemHash, accepted = false, metVia = MetVia.LINK,
-                ),
+        val updated = if (existing == null) {
+            ContactEntity(
+                nodeId, name, hello.signPub, hello.dhPub, verified = false, blocked = false,
+                firstSeenAt = now, lastSeenAt = now, hue = hueOf(nodeId),
+                kemPub = hello.kemPub, kemHash = kemHash, metVia = MetVia.LINK,
             )
         } else {
-            // A QR-bound KEM hash must match the key the Hello delivers; otherwise keep the old key and flag it.
             val kemOk = existing.kemHash == null || existing.kemHash.contentEquals(kemHash)
-            db.contacts().upsert(
-                existing.copy(
-                    dhPub = hello.dhPub,
-                    lastSeenAt = now,
-                    kemPub = if (kemOk) hello.kemPub else existing.kemPub,
-                    kemHash = existing.kemHash ?: kemHash,
-                    keyChangedAt = if (kemOk) existing.keyChangedAt else now,
-                    accepted = existing.accepted || matched,
-                ),
-            )
             if (!kemOk) MeshLog.w("KEM key for ${MeshLog.short(nodeId)} does not match the scanned code")
+            existing.copy(
+                dhPub = hello.dhPub,
+                lastSeenAt = now,
+                kemPub = if (kemOk) hello.kemPub else existing.kemPub,
+                kemHash = existing.kemHash ?: kemHash,
+                keyChangedAt = if (kemOk) existing.keyChangedAt else now,
+                status = if (existing.mutual && hello.status.isNotBlank()) hello.status.take(SettingsRepository.MAX_STATUS_CHARS) else existing.status,
+                statusAt = if (existing.mutual && hello.status.isNotBlank()) now else existing.statusAt,
+            )
         }
+        db.contacts().upsert(updated)
+        return updated
     }
 
     // ---- summaries ----------------------------------------------------------
@@ -529,8 +598,6 @@ class MeshEngine(
 
     private suspend fun onSummary(link: Link, s: Summary) {
         link.peerHave = Bloom.fromWire(s.have)
-        // Gossip of delivered ids only ever purges bundles we *carry* for others;
-        // our own messages are marked delivered solely by a signed ACK we opened.
         Bloom.fromWire(s.delivered)?.let { done ->
             for (b in db.bundles().carried()) {
                 if (done.mightContain(b.id.hexToBytes())) db.bundles().setState(b.id, BundleState.DELIVERED)
@@ -539,52 +606,112 @@ class MeshEngine(
         pushBundles(link)
     }
 
+    // ---- consent ------------------------------------------------------------
+
+    /**
+     * "I want to be friends with [contactId]": records my consent and tells
+     * them — a REQUEST if they have not asked yet, an ACCEPT if they have.
+     * Nothing else ever reaches a non-friend.
+     */
+    suspend fun consent(contactId: String): Boolean {
+        val me = identityStore.current ?: return false
+        val c = db.contacts().get(contactId) ?: return false
+        if (c.blocked) return false
+        db.contacts().setConsentMine(contactId)
+        val settings = settingsRepo.current()
+        val kind = if (c.consentTheirs) BundleKind.ACCEPT else BundleKind.REQUEST
+        val bundle = seal(me, c.target(), kind, Payload(senderSignPub = me.signPub, senderName = me.name, status = settings.statusText.ifBlank { null }), settings, copies = CONTROL_COPIES)
+        storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
+        refreshFriendFlags()
+        pushToAllLinks()
+        reprobe() // an anonymous link to this very person can now be recognised
+        return true
+    }
+
+    private suspend fun refreshFriendFlags() {
+        linksMutex.withLock {
+            for (l in linkMap.values) {
+                val id = l.nodeId ?: continue
+                l.friend = db.contacts().get(id)?.mutual == true
+            }
+            publishLinks()
+        }
+    }
+
+    // ---- status -------------------------------------------------------------
+
+    /** Saves my status line and sends it to every friend (small bundles, 2 copies, 24 h). */
+    suspend fun setStatus(text: String) {
+        val me = identityStore.current ?: return
+        val clean = text.trim().take(SettingsRepository.MAX_STATUS_CHARS)
+        settingsRepo.setStatusText(clean)
+        val settings = settingsRepo.current()
+        for (f in db.contacts().friends()) {
+            val bundle = seal(me, f.target(), BundleKind.STATUS, Payload(senderSignPub = me.signPub, senderName = me.name, status = clean), settings, copies = CONTROL_COPIES, ttlMillis = STATUS_TTL_MS)
+            storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
+        }
+        pushToAllLinks()
+    }
+
     // ---- DTN: outgoing ------------------------------------------------------
 
-    /** Seals [text] for [contactId], stores it and pushes it to every useful link. */
+    /** Seals [text] for a friend, stores it and pushes it to every useful link. Non-friends: refused. */
     suspend fun sendText(contactId: String, text: String): String? {
         val me = identityStore.current ?: return null
         val contact = db.contacts().get(contactId) ?: return null
+        if (!contact.mutual || contact.blocked) return null
         val body = text.trim().take(Wire.MAX_TEXT_CHARS)
         if (body.isEmpty()) return null
         val settings = settingsRepo.current()
-        val bundle = seal(me, contact, BundleKind.TEXT, Payload(senderSignPub = me.signPub, senderName = me.name, text = body), settings)
+        val bundle = seal(me, contact.target(), BundleKind.TEXT, Payload(senderSignPub = me.signPub, senderName = me.name, text = body), settings)
         val id = bundle.h.id.toHex()
         val now = System.currentTimeMillis()
         storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
         db.messages().insert(
             MessageEntity(
-                id = id,
-                contactId = contactId,
-                outgoing = true,
+                id = id, contactId = contactId, outgoing = true,
                 bodyEnc = storageCipher.wrap(body.toByteArray()),
-                createdAt = now,
-                state = MessageState.QUEUED,
-                kind = BundleKind.TEXT,
-                expiresAt = bundle.h.expires,
+                createdAt = now, state = MessageState.QUEUED, kind = BundleKind.TEXT, expiresAt = bundle.h.expires,
             ),
         )
         pushToAllLinks()
         return id
     }
 
-    /** Seals with every layer we can for this contact: static DH always, chain if we ever linked, ML-KEM if we hold their key. */
-    private suspend fun seal(me: LocalIdentity, contact: ContactEntity, kind: Int, payload: Payload, settings: app.farhop.data.MeshSettings): Bundle {
-        val chain = chains.sealing(contact.nodeId)
+    private fun ContactEntity.target() = Target(nodeId, signPub, dhPub, kemPub)
+
+    /** A group member's keys; the KEM key comes from the contact record if we hold one that matches the invite's hash. */
+    private suspend fun GroupMemberEntity.target(): Target {
+        val c = db.contacts().get(nodeId)
+        val kem = c?.kemPub?.takeIf { kemHash == null || Crypto.sha256(it).contentEquals(kemHash) }
+        return Target(nodeId, signPub, dhPub, kem)
+    }
+
+    /** Seals with every layer we can for this recipient: static DH always, chain if we ever linked, ML-KEM if we hold their key. */
+    private suspend fun seal(
+        me: LocalIdentity,
+        to: Target,
+        kind: Int,
+        payload: Payload,
+        settings: MeshSettings,
+        copies: Int = settings.sprayCopies,
+        ttlMillis: Long = settings.ttlMillis,
+    ): Bundle {
+        val chain = chains.sealing(to.nodeId)
         return BundleCodec.seal(
             sender = me,
-            dstSignPub = contact.signPub,
-            dstDhPub = contact.dhPub,
+            dstSignPub = to.signPub,
+            dstDhPub = to.dhPub,
             kind = kind,
             payload = payload,
-            ttlMillis = settings.ttlMillis,
+            ttlMillis = ttlMillis,
             maxHops = settings.maxHops,
-            copies = settings.sprayCopies,
+            copies = copies,
             extras = BundleCodec.Extras(
                 chainId = chain?.chainId,
                 chainKey = chain?.key,
                 period = chain?.period ?: 0,
-                kemPub = contact.kemPub,
+                kemPub = to.kemPub,
             ),
         )
     }
@@ -592,9 +719,9 @@ class MeshEngine(
     /** How the next message to [contactId] would be protected, for the UI. */
     suspend fun protectionFor(contactId: String): Int {
         val c = db.contacts().get(contactId) ?: return 0
-        var mode = app.farhop.protocol.BundleMode.STATIC
-        if (chains.sealing(contactId) != null) mode = mode or app.farhop.protocol.BundleMode.RATCHET
-        if (c.kemPub != null) mode = mode or app.farhop.protocol.BundleMode.PQ
+        var mode = BundleMode.STATIC
+        if (chains.sealing(contactId) != null) mode = mode or BundleMode.RATCHET
+        if (c.kemPub != null) mode = mode or BundleMode.PQ
         return mode
     }
 
@@ -664,10 +791,17 @@ class MeshEngine(
             val kept = Bundle(bundle.h, bundle.hops, keep, bundle.eph, bundle.ct, bundle.sig)
             db.bundles().afterHandoff(b.id, keep, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = kept)))
         }
-        if (b.origin == BundleOrigin.LOCAL) {
-            db.messages().advanceState(b.id, if (toDestination) MessageState.SENT_TO_PEER else MessageState.RELAYED)
-        }
+        if (b.origin == BundleOrigin.LOCAL) advanceMessageFor(b.id, if (toDestination) MessageState.SENT_TO_PEER else MessageState.RELAYED)
         linksMutex.withLock { publishLinks() }
+    }
+
+    /** 1:1 messages share the bundle id; group messages map through group_delivery. */
+    private suspend fun advanceMessageFor(bundleId: String, state: Int) {
+        if (db.messages().get(bundleId) != null) {
+            db.messages().advanceState(bundleId, state)
+        } else {
+            db.groups().delivery(bundleId)?.let { db.messages().advanceState(it.messageId, state) }
+        }
     }
 
     // ---- DTN: incoming ------------------------------------------------------
@@ -685,7 +819,6 @@ class MeshEngine(
         }
 
         if (bundle.h.dst.contentEquals(me.nodeId)) {
-            // Resolve the ratchet key here (suspending), then hand the codec a pure lookup.
             val chainKey = bundle.h.chain?.let { chains.opening(it, bundle.h.period) }
             val payload = BundleCodec.open(me, bundle) { _, _ -> chainKey }
             if (payload == null) {
@@ -698,7 +831,6 @@ class MeshEngine(
             return
         }
 
-        // Not for us: carry it if allowed and within budget.
         val settings = settingsRepo.current()
         if (!settings.relayEnabled) return
         if (bundle.hops + 1 > bundle.h.maxHops) return
@@ -721,7 +853,6 @@ class MeshEngine(
         storeBundle(carried, BundleOrigin.RELAY, receivedFrom = peerKey)
         sendHave(link, bundle.h.id)
         linksMutex.withLock { publishLinks() }
-        // Let other connected peers have it right away.
         val others = linksMutex.withLock { linkMap.values.filter { it.ready && it !== link }.toList() }
         others.forEach { pushBundles(it) }
     }
@@ -737,52 +868,116 @@ class MeshEngine(
         return false
     }
 
+    /**
+     * Everything addressed to us, after decryption and signature check. The
+     * consent rule lives here: a non-friend can only ever get a REQUEST in.
+     */
     private suspend fun deliver(me: LocalIdentity, bundle: Bundle, payload: Payload) {
         val senderId = NodeId.of(payload.senderSignPub).toHex()
         val now = System.currentTimeMillis()
         val senderName = payload.senderName.trim().take(MAX_NAME_CHARS).ifEmpty { "Unnamed" }
         val existing = db.contacts().get(senderId)
-        val contact = if (existing == null) {
-            ContactEntity(
-                senderId, senderName, payload.senderSignPub, bundle.h.srcDh, verified = false, blocked = false,
-                firstSeenAt = now, lastSeenAt = now, hue = hueOf(senderId), accepted = false, metVia = MetVia.RELAY,
-            ).also { db.contacts().upsert(it) }
-        } else {
-            if (existing.blocked) return
-            existing.copy(dhPub = bundle.h.srcDh, lastSeenAt = now).also { db.contacts().upsert(it) }
-        }
+        if (existing?.blocked == true) return
+
         when (bundle.h.kind) {
+            BundleKind.REQUEST -> {
+                val c = (existing ?: ContactEntity(
+                    senderId, senderName, payload.senderSignPub, bundle.h.srcDh, verified = false, blocked = false,
+                    firstSeenAt = now, lastSeenAt = now, hue = hueOf(senderId), metVia = MetVia.RELAY,
+                )).copy(dhPub = bundle.h.srcDh, lastSeenAt = now, consentTheirs = true,
+                    status = payload.status?.take(SettingsRepository.MAX_STATUS_CHARS) ?: existing?.status, statusAt = if (payload.status != null) now else existing?.statusAt ?: 0)
+                db.contacts().upsert(c)
+                if (c.consentMine) {
+                    // They asked after we did: answer so their side flips to mutual too.
+                    val settings = settingsRepo.current()
+                    val ack = seal(me, c.target(), BundleKind.ACCEPT, Payload(senderSignPub = me.signPub, senderName = me.name, status = settings.statusText.ifBlank { null }), settings, copies = CONTROL_COPIES)
+                    storeBundle(ack, BundleOrigin.LOCAL, receivedFrom = null)
+                    refreshFriendFlags()
+                    _incoming.tryEmit(IncomingMessage(senderId, c.name, null, IncomingKind.ACCEPTED))
+                    pushToAllLinks()
+                } else {
+                    _incoming.tryEmit(IncomingMessage(senderId, c.name, null, IncomingKind.REQUEST))
+                }
+            }
+            BundleKind.ACCEPT -> {
+                val c = existing ?: return
+                db.contacts().upsert(c.copy(consentTheirs = true, dhPub = bundle.h.srcDh, lastSeenAt = now,
+                    status = payload.status?.take(SettingsRepository.MAX_STATUS_CHARS) ?: c.status, statusAt = if (payload.status != null) now else c.statusAt))
+                refreshFriendFlags()
+                if (c.consentMine) _incoming.tryEmit(IncomingMessage(senderId, c.name, null, IncomingKind.ACCEPTED))
+            }
+            BundleKind.STATUS -> {
+                val c = existing ?: return
+                if (!c.mutual) return
+                db.contacts().setStatus(senderId, payload.status?.take(SettingsRepository.MAX_STATUS_CHARS), bundle.h.created.coerceAtMost(now))
+            }
             BundleKind.TEXT -> {
+                val c = existing ?: return
+                if (!c.mutual) { MeshLog.w("text from non-friend ${MeshLog.short(senderId)} dropped"); return }
+                val text = payload.text ?: return
+                val id = bundle.h.id.toHex()
+                db.contacts().upsert(c.copy(dhPub = bundle.h.srcDh, lastSeenAt = now))
+                db.messages().insert(
+                    MessageEntity(
+                        id = id, contactId = senderId, outgoing = false,
+                        bodyEnc = storageCipher.wrap(text.take(Wire.MAX_TEXT_CHARS).toByteArray()),
+                        createdAt = bundle.h.created.coerceAtMost(now), state = MessageState.RECEIVED, kind = BundleKind.TEXT, expiresAt = bundle.h.expires,
+                    ),
+                )
+                _incoming.tryEmit(IncomingMessage(senderId, c.name, id, IncomingKind.MESSAGE))
+                sendAck(me, c.target(), bundle)
+            }
+            BundleKind.ACK -> {
+                val acked = payload.ackOf?.toHex() ?: return
+                db.bundles().setState(acked, BundleState.DELIVERED)
+                if (db.messages().get(acked) != null) {
+                    db.messages().setDelivered(acked, MessageState.DELIVERED, now)
+                } else {
+                    val d = db.groups().delivery(acked) ?: return
+                    if (db.groups().markDelivered(acked) > 0) {
+                        db.messages().bumpDelivered(d.messageId)
+                        if (db.groups().deliveredCount(d.messageId) >= db.groups().deliveryTargets(d.messageId)) {
+                            db.messages().setDelivered(d.messageId, MessageState.DELIVERED, now)
+                        }
+                    }
+                }
+            }
+            BundleKind.GROUP_INVITE -> {
+                val c = existing ?: return
+                if (!c.mutual) return // only friends can pull us into groups
+                val card = payload.group ?: return
+                onGroupInvite(me, c, card, now)
+            }
+            BundleKind.GROUP_TEXT -> {
+                val gid = payload.groupId?.toHex() ?: return
+                val g = db.groups().get(gid) ?: return
+                if (!g.joined || !db.groups().isMember(gid, senderId)) return
                 val text = payload.text ?: return
                 val id = bundle.h.id.toHex()
                 db.messages().insert(
                     MessageEntity(
-                        id = id,
-                        contactId = senderId,
-                        outgoing = false,
+                        id = id, contactId = senderId, outgoing = false,
                         bodyEnc = storageCipher.wrap(text.take(Wire.MAX_TEXT_CHARS).toByteArray()),
-                        createdAt = bundle.h.created.coerceAtMost(now),
-                        state = MessageState.RECEIVED,
-                        kind = BundleKind.TEXT,
-                        expiresAt = bundle.h.expires,
+                        createdAt = bundle.h.created.coerceAtMost(now), state = MessageState.RECEIVED, kind = BundleKind.GROUP_TEXT,
+                        expiresAt = bundle.h.expires, groupId = gid,
                     ),
                 )
-                _incoming.tryEmit(IncomingMessage(senderId, contact.name, id, contact.accepted))
-                sendAck(me, contact, bundle)
+                db.groups().touch(gid, now)
+                _incoming.tryEmit(IncomingMessage(senderId, senderName, id, IncomingKind.GROUP_MESSAGE, gid, g.name))
+                sendAck(me, Target(senderId, payload.senderSignPub, bundle.h.srcDh, existing?.kemPub), bundle)
             }
-            BundleKind.ACK -> {
-                val acked = payload.ackOf?.toHex() ?: return
-                db.messages().setDelivered(acked, MessageState.DELIVERED, now)
-                db.bundles().setState(acked, BundleState.DELIVERED)
+            BundleKind.GROUP_LEAVE -> {
+                val gid = payload.groupId?.toHex() ?: return
+                db.groups().removeMember(gid, senderId)
             }
             else -> Unit
         }
     }
 
     /** Only the real recipient can produce this, so "Delivered" means delivered. */
-    private suspend fun sendAck(me: LocalIdentity, sender: ContactEntity, original: Bundle) {
+    private suspend fun sendAck(me: LocalIdentity, to: Target, original: Bundle) {
         val settings = settingsRepo.current()
-        val ack = seal(me, sender, BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = original.h.id), settings)
+        val ack = seal(me, to, BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = original.h.id), settings, copies = CONTROL_COPIES)
         storeBundle(ack, BundleOrigin.LOCAL, receivedFrom = null)
         pushToAllLinks()
     }
@@ -792,24 +987,146 @@ class MeshEngine(
         val b = db.bundles().get(hex) ?: return
         val toDst = link.nodeId != null && b.dstId == link.nodeId
         db.handoffs().insert(HandoffEntity(hex, link.peerKey, System.currentTimeMillis(), toDst))
-        if (b.origin == BundleOrigin.LOCAL) {
-            db.messages().advanceState(hex, if (toDst) MessageState.SENT_TO_PEER else MessageState.RELAYED)
-        }
+        if (b.origin == BundleOrigin.LOCAL) advanceMessageFor(hex, if (toDst) MessageState.SENT_TO_PEER else MessageState.RELAYED)
     }
 
     private fun sendHave(link: Link, id: ByteArray) {
         send(link, Frame(t = FrameType.HAVE, have = id))
     }
 
+    // ---- groups -------------------------------------------------------------
+
+    /** Creates a group with me plus [memberIds] (friends only) and invites everyone. Returns the group id. */
+    suspend fun createGroup(name: String, memberIds: List<String>): String? {
+        val me = identityStore.current ?: return null
+        val clean = name.trim().take(MAX_NAME_CHARS)
+        if (clean.isEmpty()) return null
+        val friends = db.contacts().friends().filter { it.nodeId in memberIds }.take(MAX_GROUP_MEMBERS - 1)
+        if (friends.isEmpty()) return null
+        val id = Crypto.randomBytes(16).toHex()
+        val now = System.currentTimeMillis()
+        db.groups().upsert(GroupEntity(id, clean, me.nodeIdHex, now, joined = true, hue = hueOf(id), lastActivityAt = now))
+        db.groups().upsertMember(GroupMemberEntity(id, me.nodeIdHex, me.name, me.signPub, me.dhPub, me.kemHash))
+        friends.forEach { db.groups().upsertMember(GroupMemberEntity(id, it.nodeId, it.name, it.signPub, it.dhPub, it.kemHash ?: it.kemPub?.let { k -> Crypto.sha256(k) })) }
+        sendInvites(me, id)
+        return id
+    }
+
+    /** Creator adds friends to an existing group; everyone gets the updated member list. */
+    suspend fun addMembers(groupId: String, memberIds: List<String>): Boolean {
+        val me = identityStore.current ?: return false
+        val g = db.groups().get(groupId) ?: return false
+        if (g.creatorId != me.nodeIdHex) return false
+        val current = db.groups().members(groupId).size
+        val add = db.contacts().friends().filter { it.nodeId in memberIds }.take((MAX_GROUP_MEMBERS - current).coerceAtLeast(0))
+        if (add.isEmpty()) return false
+        add.forEach { db.groups().upsertMember(GroupMemberEntity(groupId, it.nodeId, it.name, it.signPub, it.dhPub, it.kemHash ?: it.kemPub?.let { k -> Crypto.sha256(k) })) }
+        sendInvites(me, groupId)
+        return true
+    }
+
+    private suspend fun sendInvites(me: LocalIdentity, groupId: String) {
+        val g = db.groups().get(groupId) ?: return
+        val members = db.groups().members(groupId)
+        val card = GroupCard(
+            id = groupId.hexToBytes(),
+            name = g.name,
+            creator = g.creatorId.hexToBytes(),
+            members = members.map { MemberCard(it.name, it.signPub, it.dhPub, it.kemHash) },
+        )
+        val settings = settingsRepo.current()
+        for (m in members) {
+            if (m.nodeId == me.nodeIdHex) continue
+            val bundle = seal(me, m.target(), BundleKind.GROUP_INVITE, Payload(senderSignPub = me.signPub, senderName = me.name, group = card), settings)
+            storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
+        }
+        pushToAllLinks()
+    }
+
+    private suspend fun onGroupInvite(me: LocalIdentity, from: ContactEntity, card: GroupCard, now: Long) {
+        if (card.id.size != 16 || card.creator.size != NodeId.BYTES || card.members.isEmpty() || card.members.size > MAX_GROUP_MEMBERS) return
+        if (card.members.any { it.signPub.size != Crypto.KEY_BYTES || it.dhPub.size != Crypto.KEY_BYTES }) return
+        val gid = card.id.toHex()
+        val creatorId = card.creator.toHex()
+        // Only the creator may define membership.
+        if (from.nodeId != creatorId) return
+        if (card.members.none { NodeId.of(it.signPub).toHex() == me.nodeIdHex }) return // not for us
+        val existing = db.groups().get(gid)
+        db.groups().upsert(
+            GroupEntity(
+                id = gid, name = card.name.trim().take(MAX_NAME_CHARS).ifEmpty { "Group" }, creatorId = creatorId,
+                createdAt = existing?.createdAt ?: now, joined = existing?.joined ?: false, hue = hueOf(gid),
+                lastActivityAt = now, invitedBy = from.nodeId,
+            ),
+        )
+        db.groups().clearMembers(gid)
+        for (m in card.members) {
+            val id = NodeId.of(m.signPub).toHex()
+            db.groups().upsertMember(GroupMemberEntity(gid, id, m.name.trim().take(MAX_NAME_CHARS).ifEmpty { "Unnamed" }, m.signPub, m.dhPub, m.kemHash))
+        }
+        if (existing == null || !existing.joined) {
+            _incoming.tryEmit(IncomingMessage(from.nodeId, from.name, null, IncomingKind.GROUP_INVITE, gid, card.name))
+        }
+    }
+
+    suspend fun joinGroup(groupId: String) = db.groups().setJoined(groupId, true)
+
+    /** Leaves (or declines) a group: tells the members and forgets it locally. */
+    suspend fun leaveGroup(groupId: String) {
+        val me = identityStore.current ?: return
+        val g = db.groups().get(groupId) ?: return
+        if (g.joined) {
+            val settings = settingsRepo.current()
+            for (m in db.groups().members(groupId)) {
+                if (m.nodeId == me.nodeIdHex) continue
+                val bundle = seal(me, m.target(), BundleKind.GROUP_LEAVE, Payload(senderSignPub = me.signPub, senderName = me.name, groupId = groupId.hexToBytes()), settings, copies = CONTROL_COPIES)
+                storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
+            }
+        }
+        db.messages().deleteGroupMessages(groupId)
+        db.groups().clearMembers(groupId)
+        db.groups().delete(groupId)
+        pushToAllLinks()
+    }
+
+    /** One message, one sealed bundle per member; delivery counts come back through per-bundle ACKs. */
+    suspend fun sendGroupText(groupId: String, text: String): String? {
+        val me = identityStore.current ?: return null
+        val g = db.groups().get(groupId) ?: return null
+        if (!g.joined) return null
+        val body = text.trim().take(Wire.MAX_TEXT_CHARS)
+        if (body.isEmpty()) return null
+        val settings = settingsRepo.current()
+        val messageId = Crypto.randomBytes(16).toHex()
+        val now = System.currentTimeMillis()
+        db.messages().insert(
+            MessageEntity(
+                id = messageId, contactId = me.nodeIdHex, outgoing = true,
+                bodyEnc = storageCipher.wrap(body.toByteArray()),
+                createdAt = now, state = MessageState.QUEUED, kind = BundleKind.GROUP_TEXT, expiresAt = now + settings.ttlMillis, groupId = groupId,
+            ),
+        )
+        db.groups().touch(groupId, now)
+        for (m in db.groups().members(groupId)) {
+            if (m.nodeId == me.nodeIdHex) continue
+            val bundle = seal(me, m.target(), BundleKind.GROUP_TEXT, Payload(senderSignPub = me.signPub, senderName = me.name, text = body, groupId = groupId.hexToBytes()), settings)
+            storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
+            db.groups().insertDelivery(GroupDeliveryEntity(bundle.h.id.toHex(), messageId, m.nodeId))
+        }
+        pushToAllLinks()
+        return messageId
+    }
+
     // ---- voice --------------------------------------------------------------
 
     /**
      * Encrypts and sends one PTT frame on [endpointId]; returns false if the
-     * link is gone. [data] is a PCM frame or an Opus packet as told by [codec];
-     * the AEAD binds talk, seq and flags, the codec id travels in the clear.
+     * link is gone or the peer is not a friend. [data] is a PCM frame or an
+     * Opus packet as told by [codec]; the AEAD binds talk, seq and flags.
      */
     suspend fun sendVoice(endpointId: String, talk: Int, seq: Long, flags: Int, codec: Int, data: ByteArray): Boolean {
         val link = linksMutex.withLock { linkMap[endpointId] } ?: return false
+        if (!link.friend) return false
         val key = link.voiceKey ?: return false
         val talkId = link.talkBase or (talk and Int.MAX_VALUE)
         val ct = Crypto.seal(key, Crypto.counterNonce(talkId, seq), voiceAad(talkId, seq, flags), data)
@@ -819,7 +1136,6 @@ class MeshEngine(
     private fun onVoice(link: Link, v: VoiceFrame) {
         val key = link.voiceKey ?: return
         if (v.codec != VoiceCodec.PCM16_16K && v.codec != VoiceCodec.OPUS_16K) return
-        // Replay / reorder protection: strictly increasing seq per talk burst.
         val last = link.lastSeqByTalk[v.talk]
         if (last != null && v.seq <= last) return
         val data = Crypto.open(key, Crypto.counterNonce(v.talk, v.seq), voiceAad(v.talk, v.seq, v.flags), v.ct) ?: return
@@ -861,6 +1177,7 @@ class MeshEngine(
                 bundlesReceived = l.received,
                 peerCaps = l.hello?.caps ?: emptyList(),
                 matchedContact = l.matched != null,
+                friend = l.friend,
             )
         }
         _links.update { snapshot }
@@ -874,6 +1191,7 @@ class MeshEngine(
     companion object {
         const val VOICE_FLAG_START = 1
         const val VOICE_FLAG_END = 2
+        const val MAX_GROUP_MEMBERS = 50
 
         private const val MAX_NAME_CHARS = 32
         private const val PUSH_BATCH = 40
@@ -882,6 +1200,9 @@ class MeshEngine(
         private const val UNTRUSTED_POOL_DIVISOR = 4
         private const val TRUSTED_SOURCE_BUNDLES = 200
         private const val UNTRUSTED_SOURCE_BUNDLES = 20
+        private const val CONTROL_COPIES = 2
+        private const val REPROBE_REPLY_GAP_MS = 3_000L
+        private const val STATUS_TTL_MS = 24L * 60 * 60 * 1000
         private const val MAINTENANCE_INTERVAL_MS = 60_000L
         private const val POWER_TICK_MS = 5_000L
         private const val SETTLED_RETENTION_MS = 24L * 60 * 60 * 1000

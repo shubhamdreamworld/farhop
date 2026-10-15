@@ -71,6 +71,9 @@ sealed interface Route {
     @Serializable data class Chat(val contactId: String) : Route
     @Serializable data class Contact(val contactId: String) : Route
     @Serializable data object Help : Route
+    @Serializable data class Group(val groupId: String) : Route
+    @Serializable data class GroupInfo(val groupId: String) : Route
+    @Serializable data object CreateGroup : Route
 }
 
 @Composable
@@ -129,7 +132,24 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
                 popExitTransition = { fadeOut(tween(140)) + slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) { it / 8 } },
             ) {
                 composable<Route.Chats> {
-                    ChatsScreen(container, state, onOpenChat = { nav.navigate(Route.Chat(it)) }, onFindPeople = { nav.navigate(Route.Nearby) { launchSingleTop = true } })
+                    ChatsScreen(
+                        container, state,
+                        onOpenChat = { nav.navigate(Route.Chat(it)) },
+                        onOpenGroup = { nav.navigate(Route.Group(it)) },
+                        onFindPeople = { nav.navigate(Route.Nearby) { launchSingleTop = true } },
+                        onCreateGroup = { nav.navigate(Route.CreateGroup) },
+                    )
+                }
+                composable<Route.CreateGroup> {
+                    app.farhop.ui.group.CreateGroupScreen(container, onBack = { nav.popBackStack() }, onCreated = { id -> nav.navigate(Route.Group(id)) { popUpTo<Route.Chats>() } })
+                }
+                composable<Route.Group> { entry ->
+                    val r = entry.toRoute<Route.Group>()
+                    app.farhop.ui.group.GroupChatScreen(container, state, r.groupId, onBack = { nav.popBackStack() }, onOpenInfo = { nav.navigate(Route.GroupInfo(r.groupId)) })
+                }
+                composable<Route.GroupInfo> { entry ->
+                    val r = entry.toRoute<Route.GroupInfo>()
+                    app.farhop.ui.group.GroupInfoScreen(container, state, r.groupId, onBack = { nav.popBackStack() }, onLeft = { nav.navigate(Route.Chats) { popUpTo<Route.Chats>() } })
                 }
                 composable<Route.Nearby> {
                     NearbyScreen(container, state, vm, onOpenChat = { nav.navigate(Route.Chat(it)) }, onOpenContact = { nav.navigate(Route.Contact(it)) })

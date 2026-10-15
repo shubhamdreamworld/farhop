@@ -112,12 +112,18 @@ fun ChatScreen(
                 Avatar(name = contact?.name ?: "?", hue = contact?.hue ?: 180f, size = 40.dp, verified = contact?.verified == true, live = link != null)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(contact?.name ?: "…", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(contact?.name ?: "…", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(6.dp))
+                        Text(app.farhop.identity.NodeId.handleOfHex(contactId), style = MaterialTheme.typography.labelSmall, color = m.textFaint)
+                    }
+                    val peerStatus = contact?.status?.takeIf { it.isNotBlank() }
                     val (status, color) = when {
                         contact?.blocked == true -> "Blocked" to m.danger
-                        link != null -> "Direct link · end-to-end encrypted" to m.signal
-                        relaysAvailable -> "Out of range · will travel through the mesh" to m.queued
-                        else -> "Out of range · queued until a path appears" to m.textMuted
+                        contact?.mutual == false -> "Not friends yet" to m.queued
+                        link != null -> (if (peerStatus != null) "$peerStatus · linked" else "Direct link · end-to-end encrypted") to m.signal
+                        relaysAvailable -> (if (peerStatus != null) "$peerStatus · out of range, via mesh" else "Out of range · will travel through the mesh") to m.queued
+                        else -> (if (peerStatus != null) "$peerStatus · out of range" else "Out of range · queued until a path appears") to m.textMuted
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LiveDot(active = link != null, color = color, size = 6.dp)
@@ -128,19 +134,39 @@ fun ChatScreen(
         }
         Hairline()
 
-        // Message request bar: someone introduced themselves; nothing from them counts as read until accepted.
-        if (contact != null && !contact!!.accepted && contact?.blocked != true) {
+        // Consent bar: nothing flows until both sides have said yes.
+        val c = contact
+        if (c != null && !c.mutual && !c.blocked) {
             Row(
                 Modifier.fillMaxWidth().background(m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f)).padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Message request", style = MaterialTheme.typography.titleSmall)
-                    Text("${contact?.name} introduced themselves nearby. Accept to chat, or block.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    Text(
+                        when {
+                            c.consentTheirs -> "${c.name} wants to be friends"
+                            c.consentMine -> "Waiting for ${c.name} to accept"
+                            else -> "Not friends yet"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        when {
+                            c.consentTheirs -> "Accept and you can chat and talk. Nothing is shared until you do."
+                            c.consentMine -> "Your request is on its way (it travels through the mesh like a message). Chat opens when they accept — or at once if they scan your code."
+                            else -> "Send a friend request; chat opens once they accept."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = m.textMuted,
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
-                androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.setBlocked(contactId, true) } }) { Text("Block", color = m.danger) }
-                androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.accept(contactId) } }) { Text("Accept", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                if (c.consentTheirs) {
+                    androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.setBlocked(contactId, true) } }) { Text("Block", color = m.danger) }
+                    androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.befriend(contactId) } }) { Text("Accept", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                } else if (!c.consentMine) {
+                    androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.befriend(contactId) } }) { Text("Add friend", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                }
             }
             Hairline()
         }
@@ -201,9 +227,14 @@ fun ChatScreen(
                         .background(m.surface3)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
+                    val canType = contact?.blocked != true && contact?.mutual == true
                     if (draft.isEmpty()) {
                         Text(
-                            if (contact?.blocked == true) "Unblock to message" else "Message",
+                            when {
+                                contact?.blocked == true -> "Unblock to message"
+                                contact?.mutual == false -> "Chat opens when you're both friends"
+                                else -> "Message"
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = m.textFaint,
                         )
@@ -211,7 +242,7 @@ fun ChatScreen(
                     BasicTextField(
                         value = draft,
                         onValueChange = { if (it.length <= 4000) draft = it },
-                        enabled = contact?.blocked != true,
+                        enabled = canType,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(m.signal),
                         maxLines = 6,
@@ -219,7 +250,7 @@ fun ChatScreen(
                     )
                 }
                 Spacer(Modifier.width(10.dp))
-                val canSend = draft.isNotBlank() && contact?.blocked != true
+                val canSend = draft.isNotBlank() && contact?.blocked != true && contact?.mutual == true
                 Box(
                     Modifier
                         .size(46.dp)

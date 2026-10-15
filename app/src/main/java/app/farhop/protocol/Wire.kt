@@ -79,7 +79,37 @@ object BundleKind {
     const val TEXT = 1
     const val ACK = 2
     const val VOICE_NOTE = 3
+    /** "I'd like to be friends": the only thing a non-friend may ever send. */
+    const val REQUEST = 4
+    /** "Yes": consent is now mutual. */
+    const val ACCEPT = 5
+    /** The sender's status line, fanned out to friends. */
+    const val STATUS = 6
+    /** Group creation / membership update, one per member. */
+    const val GROUP_INVITE = 7
+    /** A group message, sealed separately for each member. */
+    const val GROUP_TEXT = 8
+    /** The sender left the group. */
+    const val GROUP_LEAVE = 9
 }
+
+/** One group member as carried inside an invite. KEM keys travel in Hellos, so only their hash is here. */
+@Serializable
+class MemberCard(
+    val name: String,
+    @ByteString val signPub: ByteArray,
+    @ByteString val dhPub: ByteArray,
+    @ByteString val kemHash: ByteArray? = null,
+)
+
+/** Everything a member needs to take part in a group. */
+@Serializable
+class GroupCard(
+    @ByteString val id: ByteArray,
+    val name: String,
+    @ByteString val creator: ByteArray,
+    val members: List<MemberCard>,
+)
 
 /** Bit flags in [BundleHeader.mode] saying which secrets went into the bundle key. */
 object BundleMode {
@@ -161,6 +191,8 @@ class HelloBody(
     val name: String,
     val relay: Boolean,
     val caps: List<String> = emptyList(),
+    /** Our status line; only meaningful to a contact (strangers get a sealed Hello they cannot read anyway). */
+    val status: String = "",
 )
 
 /** Proof of possession of the signing key: Ed25519 over both probe nonces and both signing keys. */
@@ -228,6 +260,12 @@ class Payload(
     @ByteString val audio: ByteArray? = null,
     /** Random filler so ciphertext sizes fall into fixed buckets. Ignored on read. */
     @ByteString val pad: ByteArray? = null,
+    /** STATUS / REQUEST: the sender's status line. */
+    val status: String? = null,
+    /** GROUP_TEXT / GROUP_LEAVE: which group. */
+    @ByteString val groupId: ByteArray? = null,
+    /** GROUP_INVITE: the group and its members. */
+    val group: GroupCard? = null,
 )
 
 /** One push-to-talk audio frame, encrypted with the link's voice key. */

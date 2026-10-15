@@ -10,6 +10,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +106,7 @@ fun OnboardingScreen(vm: MeshViewModel, onDone: () -> Unit) {
             when (s) {
                 0 -> NameStep(onCreated = { identity = it; step = 1 }, vm = vm)
                 1 -> KeysStep(identity, onNext = { step = 2 })
+                2 -> VisibilityStep(vm = vm, onNext = { step = 3 })
                 else -> PermissionsStep(onDone = onDone)
             }
         }
@@ -199,6 +203,67 @@ private fun KeysStep(identity: LocalIdentity?, onNext: () -> Unit) {
         Gap(28.dp)
         PrimaryButton(text = "Continue", onClick = onNext)
         Gap(40.dp)
+    }
+}
+
+/** The choice that decides whether nearby strangers see a name or just noise. */
+@Composable
+private fun VisibilityStep(vm: MeshViewModel, onNext: () -> Unit) {
+    val m = MaterialTheme.farhop
+    var open by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Who can see you\nnearby?", style = MaterialTheme.typography.displayMedium)
+        Gap(12.dp)
+        Text(
+            "Either way, nobody can message you until you've both agreed to be friends. This only decides whether strangers' phones show your name.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = m.textMuted,
+        )
+        Gap(28.dp)
+        ChoiceCard(
+            title = "Only friends",
+            body = "Your name is invisible to strangers; their phones see random tags. You add friends by scanning each other's codes. Most private.",
+            selected = !open,
+            onClick = { open = false },
+        )
+        Gap(12.dp)
+        ChoiceCard(
+            title = "Anyone nearby with Farhop",
+            body = "Other discoverable phones see your name and can send you a friend request to accept or ignore. Easiest for meeting people. You can switch any time.",
+            selected = open,
+            onClick = { open = true },
+        )
+        Gap(28.dp)
+        PrimaryButton(text = "Continue", onClick = { vm.setDiscoverable(open); onNext() })
+        Gap(40.dp)
+    }
+}
+
+@Composable
+private fun ChoiceCard(title: String, body: String, selected: Boolean, onClick: () -> Unit) {
+    val m = MaterialTheme.farhop
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) m.signal.copy(alpha = 0.14f) else m.surface2)
+            .border(1.dp, if (selected) m.signal else m.line, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = if (selected) m.signal else MaterialTheme.colorScheme.onSurface)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier.size(22.dp).background(if (selected) m.signal else m.surface3, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = m.onSignal, modifier = Modifier.size(14.dp)) }
     }
 }
 

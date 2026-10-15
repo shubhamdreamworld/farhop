@@ -13,8 +13,11 @@ import androidx.room.RoomDatabase
         HandoffEntity::class,
         EncounterEntity::class,
         SessionChainEntity::class,
+        GroupEntity::class,
+        GroupMemberEntity::class,
+        GroupDeliveryEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class MeshDatabase : RoomDatabase() {
@@ -24,6 +27,7 @@ abstract class MeshDatabase : RoomDatabase() {
     abstract fun handoffs(): HandoffDao
     abstract fun encounters(): EncounterDao
     abstract fun chains(): ChainDao
+    abstract fun groups(): GroupDao
 
     companion object {
         fun build(context: Context): MeshDatabase =

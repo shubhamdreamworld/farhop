@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
@@ -50,7 +51,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onDismiss: () -> Unit) {
+fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onCreateGroup: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -73,7 +74,7 @@ fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onDismiss: () ->
                     val mine = me ?: return@launch
                     val r = if (card == null) MessagesRepository.ImportResult.Invalid else container.messages.importCard(card, mine.signPub)
                     val msg = when (r) {
-                        is MessagesRepository.ImportResult.Added -> "${card?.name} added ✓ You can message them now."
+                        is MessagesRepository.ImportResult.Added -> if (r.mutual) "You and ${card?.name} are friends ✓" else "Request sent to ${card?.name}. You can chat once they accept (if they scan your code too, it's instant)."
                         is MessagesRepository.ImportResult.KeyMismatch -> "Careful: this code doesn't match the ${r.existingName} you already know. Nothing was changed."
                         MessagesRepository.ImportResult.Invalid -> "That isn't a Farhop code."
                         MessagesRepository.ImportResult.Self -> "That's your own code 🙂"
@@ -87,6 +88,10 @@ fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onDismiss: () ->
             Spacer(Modifier.height(10.dp))
             BigAction(Icons.Rounded.Share, "Share the Farhop app", "Friend doesn't have Farhop yet? Send them the app over Bluetooth or Quick Share — no internet needed.") {
                 if (!ShareApp.share(context)) Toast.makeText(context, "Couldn't open the share menu on this phone.", Toast.LENGTH_LONG).show()
+            }
+            if (onCreateGroup != null) {
+                Spacer(Modifier.height(10.dp))
+                BigAction(androidx.compose.material.icons.Icons.Rounded.Groups, "Create a group", "Pick friends; everyone gets an invite to accept.", onClick = onCreateGroup)
             }
             Spacer(Modifier.height(28.dp))
         }
