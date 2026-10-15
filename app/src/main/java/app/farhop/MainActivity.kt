@@ -2,6 +2,7 @@ package app.farhop
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,6 +60,18 @@ class MainActivity : ComponentActivity() {
         MeshApp.container(this).appForeground.value = false
         stoppedAt = System.currentTimeMillis()
         super.onStop()
+    }
+
+    // Walkie mode: the chosen volume key is the talk key while Farhop is in front (volume works normally otherwise).
+    // Nothing is touched before the vault is open: the walkie layer needs the database.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val c = MeshApp.container(this)
+        return (c.vault.isUnlocked && c.walkie.onVolumeKey(keyCode, down = true, repeat = event.repeatCount)) || super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val c = MeshApp.container(this)
+        return (c.vault.isUnlocked && c.walkie.onVolumeKey(keyCode, down = false, repeat = 0)) || super.onKeyUp(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {

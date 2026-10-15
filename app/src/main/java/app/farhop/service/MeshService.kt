@@ -23,14 +23,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
  * Keeps the mesh alive as a foreground service (type connectedDevice) so
  * Android does not kill discovery while the user is in another app, and feeds
  * the engine's power policy with battery, charging and screen state. Voice is
- * only captured while the activity is visible, so the microphone type is added
- * to the manifest but not promoted here.
+ * normally only captured while the activity is visible; with Walkie mode on
+ * the service re-promotes itself with the microphone type (which Android 14+
+ * only allows while the app is in front) so the talk key, a headset button
+ * and the notification's Talk button work with the screen off.
  */
 class MeshService : Service() {
 
@@ -67,6 +72,10 @@ class MeshService : Service() {
                 MeshApp.container(this).let { if (it.vault.isUnlocked) it.engine.boost() }
                 return START_STICKY
             }
+            ACTION_TALK_TOGGLE -> {
+                MeshApp.container(this).let { if (it.vault.isUnlocked) it.walkie.toggle() }
+                return START_STICKY
+            }
         }
         val container = MeshApp.container(this)
         if (!container.vault.isUnlocked) {
@@ -80,6 +89,24 @@ class MeshService : Service() {
         container.engine.start()
         scope.launch { container.engine.incoming.collect { notifyIncoming(it) } }
         scope.launch { container.appForeground.collect { fg -> container.engine.updatePower { it.copy(foreground = fg) } } }
+        container.walkie.start()
+        scope.launch {
+            // Walkie mode: keep the notification's Talk/Stop button current and hold the microphone type while allowed.
+            combine(container.walkie.state, container.ptt.state.map { it.mode }, container.appForeground) { w, mode, fg -> Triple(w, mode, fg) }
+                .map { (w, mode, fg) -> WalkieFace(w.enabled, w.channelName, mode == app.farhop.audio.PttEngine.Mode.TALKING, fg) }
+                .distinctUntilChanged()
+                .collect { face ->
+                    if (face.enabled && face.foreground && !container.micServiceReady.value) {
+                        startForegroundCompat(buildServiceNotification(face), withMic = true)
+                        container.micServiceReady.value = true
+                    } else if (!face.enabled && container.micServiceReady.value) {
+                        startForegroundCompat(buildServiceNotification(face), withMic = false)
+                        container.micServiceReady.value = false
+                    } else {
+                        NotificationManagerCompat.from(this@MeshService).notify(NOTIF_ID, buildServiceNotification(face))
+                    }
+                }
+        }
         return START_STICKY
     }
 
@@ -101,35 +128,57 @@ class MeshService : Service() {
         if (receiverRegistered) runCatching { unregisterReceiver(powerReceiver) }
         receiverRegistered = false
         scope.cancel()
+        MeshApp.container(this).micServiceReady.value = false
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(n: Notification) {
+    /** What the persistent notification shows for Walkie mode. */
+    private data class WalkieFace(val enabled: Boolean, val channel: String, val transmitting: Boolean, val foreground: Boolean)
+
+    private fun startForegroundCompat(n: Notification, withMic: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (withMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            try {
+                startForeground(NOTIF_ID, n, type)
+            } catch (e: Exception) {
+                // Android 14+ refuses the microphone type from the background; fall back to the plain service.
+                if (!withMic) throw e
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            }
         } else {
             startForeground(NOTIF_ID, n)
         }
     }
 
-    private fun buildServiceNotification(): Notification {
+    private fun buildServiceNotification(walkie: WalkieFace? = null): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getService(
             this, 1, Intent(this, MeshService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, MeshApp.CHANNEL_MESH)
+        val b = NotificationCompat.Builder(this, MeshApp.CHANNEL_MESH)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(getString(R.string.notification_mesh_title))
-            .setContentText(getString(R.string.notification_mesh_text))
             .setContentIntent(open)
-            .addAction(0, "Stop", stop)
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-            .build()
+        if (walkie?.enabled == true) {
+            // Walkie mode: a Talk / Stop button that works from the lock screen. Shows the channel name, never content.
+            val talk = PendingIntent.getService(
+                this, 3, Intent(this, MeshService::class.java).setAction(ACTION_TALK_TOGGLE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            b.setContentTitle(if (walkie.transmitting) "Transmitting · ${walkie.channel}" else "Walkie · ${walkie.channel}")
+                .setContentText(if (walkie.transmitting) "Tap Stop when you are done" else "Tap Talk, or hold the talk key or your headset button")
+                .addAction(0, if (walkie.transmitting) "Stop" else "Talk", talk)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        } else {
+            b.setContentTitle(getString(R.string.notification_mesh_title))
+                .setContentText(getString(R.string.notification_mesh_text))
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+        }
+        return b.addAction(0, "Stop mesh", stop).build()
     }
 
     private suspend fun notifyIncoming(m: IncomingMessage) {
@@ -167,6 +216,7 @@ class MeshService : Service() {
         private const val NOTIF_ID = 1001
         const val ACTION_STOP = "app.farhop.STOP"
         const val ACTION_BOOST = "app.farhop.BOOST"
+        const val ACTION_TALK_TOGGLE = "app.farhop.TALK_TOGGLE"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java))
