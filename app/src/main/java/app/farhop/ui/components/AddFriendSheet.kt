@@ -2,6 +2,7 @@ package app.farhop.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,7 +58,7 @@ fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onCreateGroup: (
     val scope = rememberCoroutineScope()
     var showCode by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2, dragHandle = { SheetHandle() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
             Text("Add a friend", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(4.dp))
@@ -108,12 +109,13 @@ private fun BigAction(icon: ImageVector, title: String, body: String, onClick: (
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(m.surface3)
+            .border(1.dp, m.lineBright, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.size(46.dp).background(m.signal.copy(alpha = 0.16f), CircleShape),
+            Modifier.size(46.dp).glow(m.signal, radius = 4.dp, alpha = 0.25f).background(m.signal.copy(alpha = 0.16f), CircleShape).border(1.dp, m.signal.copy(alpha = 0.4f), CircleShape),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {

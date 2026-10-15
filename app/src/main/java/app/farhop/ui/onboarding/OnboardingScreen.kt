@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -69,6 +70,10 @@ import app.farhop.ui.Permissions
 import app.farhop.ui.components.Gap
 import app.farhop.ui.components.GlassCard
 import app.farhop.ui.components.SignalRings
+import app.farhop.ui.components.glow
+import app.farhop.ui.components.glowShadow
+import app.farhop.ui.components.voidBackground
+import androidx.compose.foundation.layout.heightIn
 import app.farhop.ui.theme.farhop
 import app.farhop.util.groupedFingerprint
 import kotlinx.coroutines.launch
@@ -87,12 +92,7 @@ fun OnboardingScreen(vm: MeshViewModel, hasVault: Boolean, onDone: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0f to (if (m.isDark) Color(0xFF13233D) else Color(0xFFE6F6F2)),
-                    0.45f to MaterialTheme.colorScheme.background,
-                ),
-            )
+            .voidBackground(MaterialTheme.colorScheme.background, m.signal, m.isDark)
             .systemBarsPadding()
             .imePadding(),
     ) {
@@ -134,7 +134,7 @@ private fun NameStep(vm: MeshViewModel, onCreated: (LocalIdentity) -> Unit) {
     ) {
         Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
             SignalRings(Modifier.size(120.dp), rings = 3)
-            Box(Modifier.size(22.dp).background(m.signal, CircleShape))
+            Box(Modifier.size(22.dp).glow(m.signal, radius = 12.dp, alpha = 0.6f).background(m.signal, CircleShape))
         }
         Gap(28.dp)
         Text("Talk without\na network.", style = MaterialTheme.typography.displayMedium)
@@ -185,7 +185,7 @@ private fun KeysStep(identity: LocalIdentity?, onNext: () -> Unit) {
             color = m.textMuted,
         )
         Gap(28.dp)
-        GlassCard {
+        GlassCard(accent = m.signal) {
             Column {
                 Text("YOUR FINGERPRINT", style = MaterialTheme.typography.labelSmall, color = m.textFaint)
                 Gap(10.dp)
@@ -250,10 +250,13 @@ private fun ChoiceCard(title: String, body: String, selected: Boolean, onClick: 
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (selected) Modifier.glowShadow(m.signal, RoundedCornerShape(18.dp), 10.dp) else Modifier)
             .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) m.signal.copy(alpha = 0.14f) else m.surface2)
-            .border(1.dp, if (selected) m.signal else m.line, RoundedCornerShape(18.dp))
+            // Opaque on purpose: a tinted shadow shows through a translucent fill.
+            .background(if (selected) m.signal.copy(alpha = 0.14f).compositeOver(m.surface2) else m.surface2)
+            .border(1.dp, if (selected) m.signal else m.lineBright, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
+            .heightIn(min = 64.dp)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -346,10 +349,10 @@ private fun PermissionsStep(onDone: () -> Unit) {
 @Composable
 private fun PermissionRow(icon: ImageVector, title: String, body: String, granted: Boolean, onRequest: () -> Unit) {
     val m = MaterialTheme.farhop
-    GlassCard(padding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+    GlassCard(padding = androidx.compose.foundation.layout.PaddingValues(14.dp), accent = if (granted) m.signal else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(42.dp).background(if (granted) m.signal.copy(alpha = 0.16f) else m.surface3, CircleShape),
+                Modifier.size(42.dp).then(if (granted) Modifier.glow(m.signal, radius = 4.dp, alpha = 0.35f) else Modifier).background(if (granted) m.signal.copy(alpha = 0.16f) else m.surface3, CircleShape).border(1.dp, if (granted) m.signal.copy(alpha = 0.5f) else m.line, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(if (granted) Icons.Rounded.Check else icon, contentDescription = null, tint = if (granted) m.signal else m.textMuted, modifier = Modifier.size(20.dp))
@@ -361,9 +364,13 @@ private fun PermissionRow(icon: ImageVector, title: String, body: String, grante
             }
             Spacer(Modifier.width(10.dp))
             if (!granted) {
-                TextButton(onClick = onRequest, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
-                    Text("Allow", color = m.signal)
-                }
+                Button(
+                    onClick = onRequest,
+                    modifier = Modifier.heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = m.signal.copy(alpha = 0.16f), contentColor = m.signal),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                ) { Text("Allow", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
             }
         }
     }
@@ -375,7 +382,10 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().height(54.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.glowShadow(m.signal, RoundedCornerShape(16.dp), 12.dp) else Modifier)
+            .height(54.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(containerColor = m.signal, contentColor = m.onSignal, disabledContainerColor = m.surface3, disabledContentColor = m.textFaint),
     ) {

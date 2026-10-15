@@ -58,7 +58,11 @@ import app.farhop.ui.components.SectionLabel
 import app.farhop.ui.components.StatusSheet
 import app.farhop.ui.components.formatBytes
 import app.farhop.ui.components.formatRelative
+import app.farhop.ui.components.OnAccentInk
+import app.farhop.ui.components.glow
 import app.farhop.ui.theme.farhop
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
 import kotlinx.coroutines.launch
 
 @Composable
@@ -92,7 +96,7 @@ fun ChatsScreen(
             onSubtitleClick = { showStatus = true },
             trailing = {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(m.signal).clickable { showAddFriend = true },
+                    Modifier.size(44.dp).glow(m.signal, radius = 6.dp, alpha = 0.45f).clip(CircleShape).background(m.signal).clickable { showAddFriend = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.PersonAdd, contentDescription = "Add a friend", tint = m.onSignal, modifier = Modifier.size(20.dp))
@@ -135,7 +139,7 @@ fun ChatsScreen(
 
             if (state.carried > 0 || state.ownQueued > 0) {
                 item(key = "dtn") {
-                    GlassCard(Modifier.fillMaxWidth().padding(bottom = 10.dp), padding = PaddingValues(14.dp), tone = m.queued.copy(alpha = if (m.isDark) 0.10f else 0.16f)) {
+                    GlassCard(Modifier.fillMaxWidth().padding(bottom = 10.dp), padding = PaddingValues(14.dp), tone = m.queued.copy(alpha = if (m.isDark) 0.10f else 0.16f), accent = m.queued) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = m.queued, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp))
@@ -200,13 +204,15 @@ private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit)
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
+            .background(if (c.unread > 0) m.signal.copy(alpha = 0.05f) else Color.Transparent)
             .clickable(onClick = onClick)
+            .heightIn(min = 64.dp)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (c.isGroup) {
-            Box(Modifier.size(50.dp).clip(CircleShape).background(app.farhop.ui.components.avatarColor(c.hue, m.isDark)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color(0xFF0B1220), modifier = Modifier.size(26.dp))
+            Box(Modifier.size(50.dp).clip(CircleShape).background(app.farhop.ui.components.avatarColor(c.hue, m.isDark)).border(1.dp, m.line, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Groups, contentDescription = null, tint = OnAccentInk, modifier = Modifier.size(26.dp))
             }
         } else {
             Avatar(name = c.name, hue = c.hue, size = 50.dp, verified = c.verified, live = live)
@@ -253,7 +259,7 @@ private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit)
                 )
                 if (c.unread > 0) {
                     Spacer(Modifier.width(8.dp))
-                    Box(Modifier.size(20.dp).background(m.signal, CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(20.dp).glow(m.signal, radius = 4.dp, alpha = 0.5f).background(m.signal, CircleShape), contentAlignment = Alignment.Center) {
                         Text(c.unread.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = m.onSignal, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -264,7 +270,7 @@ private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit)
 
 @Composable
 private fun Tag(text: String, color: Color) {
-    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(color.copy(alpha = 0.14f)).border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.SemiBold)
     }
     Spacer(Modifier.width(8.dp))

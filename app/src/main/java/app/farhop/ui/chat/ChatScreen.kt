@@ -76,7 +76,14 @@ import app.farhop.ui.components.DeliveryUi
 import app.farhop.ui.components.Hairline
 import app.farhop.ui.components.LiveDot
 import app.farhop.ui.components.formatTime
+import app.farhop.ui.components.ProtectionBadge
+import app.farhop.ui.components.protectionWords
+import app.farhop.ui.components.glow
 import app.farhop.ui.theme.farhop
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import kotlinx.coroutines.launch
 
 @Composable
@@ -196,7 +203,11 @@ fun ChatScreen(
         val c = contact
         if (c != null && !c.mutual && !c.blocked) {
             Row(
-                Modifier.fillMaxWidth().background(m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .background(m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f))
+                    .drawBehind { drawRect(m.queued.copy(alpha = 0.6f), size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -220,10 +231,20 @@ fun ChatScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 if (c.consentTheirs) {
-                    androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.setBlocked(contactId, true) } }) { Text("Block", color = m.danger) }
-                    androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.befriend(contactId) } }) { Text("Accept", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                    androidx.compose.material3.TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { scope.launch { container.messages.setBlocked(contactId, true) } }) { Text("Block", color = m.danger) }
+                    androidx.compose.material3.Button(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = m.signal, contentColor = m.onSignal),
+                        onClick = { scope.launch { container.messages.befriend(contactId) } },
+                    ) { Text("Accept", fontWeight = FontWeight.SemiBold) }
                 } else if (!c.consentMine) {
-                    androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.befriend(contactId) } }) { Text("Add friend", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                    androidx.compose.material3.Button(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = m.signal, contentColor = m.onSignal),
+                        onClick = { scope.launch { container.messages.befriend(contactId) } },
+                    ) { Text("Add friend", fontWeight = FontWeight.SemiBold) }
                 }
             }
             Hairline()
@@ -242,23 +263,10 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = m.textFaint, modifier = Modifier.size(12.dp))
+                    ProtectionBadge(protection, size = 12.dp, tint = if (contact?.verified == true) m.verified else m.textFaint)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        buildString {
-                            append(if (contact?.verified == true) "Verified in person" else "Not yet verified in person")
-                            append(" · ")
-                            val pq = protection and app.farhop.protocol.BundleMode.PQ != 0
-                            val fs = protection and app.farhop.protocol.BundleMode.RATCHET != 0
-                            append(
-                                when {
-                                    pq && fs -> "post-quantum + forward secret"
-                                    pq -> "post-quantum sealed"
-                                    fs -> "forward secret"
-                                    else -> "sealed for this contact only"
-                                },
-                            )
-                        },
+                        (if (contact?.verified == true) "Verified in person" else "Not yet verified in person") + " · " + protectionWords(protection),
                         style = MaterialTheme.typography.labelSmall,
                         color = m.textFaint,
                     )
@@ -270,6 +278,7 @@ fun ChatScreen(
                 Bubble(
                     msg = msg,
                     grouped = grouped,
+                    protection = protection,
                     media = msg.mediaId?.let { media[it] },
                     linked = link != null,
                     onOpenMedia = { mu -> if (mu.complete) viewing = mu },
@@ -302,6 +311,8 @@ fun ChatScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(22.dp))
                         .background(m.surface3)
+                        .border(1.dp, m.lineBright, RoundedCornerShape(22.dp))
+                        .heightIn(min = 48.dp)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     val canType = contact?.blocked != true && contact?.mutual == true
@@ -330,9 +341,11 @@ fun ChatScreen(
                 val canSend = draft.isNotBlank() && contact?.blocked != true && contact?.mutual == true
                 Box(
                     Modifier
-                        .size(46.dp)
+                        .size(48.dp)
+                        .then(if (canSend) Modifier.glow(m.signal, radius = 6.dp, alpha = 0.5f) else Modifier)
                         .clip(CircleShape)
                         .background(if (canSend) m.signal else m.surface3)
+                        .border(1.dp, if (canSend) m.signal else m.lineBright, CircleShape)
                         .clickable(enabled = canSend) {
                             val text = draft
                             draft = ""
@@ -357,6 +370,7 @@ fun ChatScreen(
 private fun Bubble(
     msg: Message,
     grouped: Boolean,
+    protection: Int,
     media: MediaUi?,
     linked: Boolean,
     onOpenMedia: (MediaUi) -> Unit,
@@ -383,7 +397,8 @@ private fun Bubble(
             Modifier
                 .widthIn(max = 300.dp)
                 .clip(shape)
-                .background(if (msg.outgoing) m.bubbleOut else m.bubbleIn)
+                .background(if (msg.outgoing) Brush.linearGradient(listOf(m.bubbleOut, m.bubbleOutDeep)) else SolidColor(m.bubbleIn))
+                .border(1.dp, if (msg.outgoing) m.signal.copy(alpha = 0.22f) else m.line, shape)
                 .combinedClickable(
                     onClick = { if (isMedia && media != null) onOpenMedia(media) },
                     onLongClick = { menu = true },
@@ -410,6 +425,10 @@ private fun Bubble(
             }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End)) {
+                if (msg.outgoing) {
+                    ProtectionBadge(protection, tint = m.signal.copy(alpha = 0.7f))
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(formatTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = m.textFaint)
                 if (msg.outgoing) {
                     Spacer(Modifier.width(5.dp))

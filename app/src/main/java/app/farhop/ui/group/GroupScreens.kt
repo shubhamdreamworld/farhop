@@ -73,6 +73,15 @@ import app.farhop.ui.components.SectionLabel
 import app.farhop.ui.components.avatarColor
 import app.farhop.ui.components.formatTime
 import app.farhop.ui.onboarding.PrimaryButton
+import app.farhop.ui.components.OnAccentInk
+import app.farhop.ui.components.ProtectionBadge
+import app.farhop.ui.components.SubScreenBar
+import app.farhop.ui.components.glow
+import app.farhop.protocol.BundleMode
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import app.farhop.ui.theme.farhop
 import kotlinx.coroutines.launch
 
@@ -89,10 +98,7 @@ fun CreateGroupScreen(container: AppContainer, onBack: () -> Unit, onCreated: (S
     var busy by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 4.dp, end = 16.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
-            Text("New group", style = MaterialTheme.typography.headlineSmall)
-        }
+        SubScreenBar(title = "New group", onBack = onBack)
         Column(Modifier.padding(horizontal = 20.dp)) {
             OutlinedTextField(
                 value = name,
@@ -114,7 +120,13 @@ fun CreateGroupScreen(container: AppContainer, onBack: () -> Unit, onCreated: (S
             items(friends, key = { it.nodeId }) { f ->
                 val on = f.nodeId in picked.value
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { picked.value = if (on) picked.value - f.nodeId else picked.value + f.nodeId }.padding(horizontal = 8.dp, vertical = 8.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) m.signal.copy(alpha = 0.08f) else Color.Transparent)
+                        .clickable { picked.value = if (on) picked.value - f.nodeId else picked.value + f.nodeId }
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Avatar(name = f.name, hue = f.hue, size = 42.dp, verified = f.verified)
@@ -187,13 +199,25 @@ fun GroupChatScreen(container: AppContainer, state: MeshUiState, groupId: String
 
         val g = group
         if (g != null && !g.joined) {
-            Row(Modifier.fillMaxWidth().background(m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f)).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f))
+                    .drawBehind { drawRect(m.queued.copy(alpha = 0.6f), size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text("Group invite", style = MaterialTheme.typography.titleSmall)
                     Text("${names[g.invitedBy] ?: "A friend"} invited you. Nothing is shared with the group until you join.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
                 }
-                TextButton(onClick = { scope.launch { container.messages.leaveGroup(groupId); onBack() } }) { Text("Decline", color = m.danger) }
-                TextButton(onClick = { scope.launch { container.messages.joinGroup(groupId) } }) { Text("Join", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { scope.launch { container.messages.leaveGroup(groupId); onBack() } }) { Text("Decline", color = m.danger) }
+                androidx.compose.material3.Button(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = m.signal, contentColor = m.onSignal),
+                    onClick = { scope.launch { container.messages.joinGroup(groupId) } },
+                ) { Text("Join", fontWeight = FontWeight.SemiBold) }
             }
             Hairline()
         }
@@ -210,7 +234,7 @@ fun GroupChatScreen(container: AppContainer, state: MeshUiState, groupId: String
             Hairline()
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
                 val canType = g?.joined == true
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(m.surface3).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(m.surface3).border(1.dp, m.lineBright, RoundedCornerShape(22.dp)).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
                     if (draft.isEmpty()) Text(if (canType) "Message the group" else "Join to message", style = MaterialTheme.typography.bodyLarge, color = m.textFaint)
                     BasicTextField(
                         value = draft, onValueChange = { if (it.length <= 4000) draft = it }, enabled = canType,
@@ -220,7 +244,7 @@ fun GroupChatScreen(container: AppContainer, state: MeshUiState, groupId: String
                 Spacer(Modifier.width(10.dp))
                 val canSend = draft.isNotBlank() && canType
                 Box(
-                    Modifier.size(46.dp).clip(CircleShape).background(if (canSend) m.signal else m.surface3).clickable(enabled = canSend) {
+                    Modifier.size(48.dp).then(if (canSend) Modifier.glow(m.signal, radius = 6.dp, alpha = 0.5f) else Modifier).clip(CircleShape).background(if (canSend) m.signal else m.surface3).border(1.dp, if (canSend) m.signal else m.lineBright, CircleShape).clickable(enabled = canSend) {
                         val text = draft; draft = ""
                         scope.launch { container.messages.sendToGroup(groupId, text) }
                     },
@@ -238,7 +262,14 @@ private fun GroupBubble(msg: Message, grouped: Boolean, senderName: String, send
     val shape = if (msg.outgoing) RoundedCornerShape(topStart = 20.dp, topEnd = if (grouped) 20.dp else 6.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
     else RoundedCornerShape(topStart = if (grouped) 20.dp else 6.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
     Row(Modifier.fillMaxWidth().padding(top = if (grouped) 0.dp else 8.dp), horizontalArrangement = if (msg.outgoing) Arrangement.End else Arrangement.Start) {
-        Column(Modifier.widthIn(max = 300.dp).clip(shape).background(if (msg.outgoing) m.bubbleOut else m.bubbleIn).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(
+            Modifier
+                .widthIn(max = 300.dp)
+                .clip(shape)
+                .background(if (msg.outgoing) Brush.linearGradient(listOf(m.bubbleOut, m.bubbleOutDeep)) else SolidColor(m.bubbleIn))
+                .border(1.dp, if (msg.outgoing) m.signal.copy(alpha = 0.22f) else m.line, shape)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
             if (!msg.outgoing && !grouped) {
                 Text(senderName, style = MaterialTheme.typography.labelMedium, color = avatarColor(senderHue, m.isDark), fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(2.dp))
@@ -246,6 +277,11 @@ private fun GroupBubble(msg: Message, grouped: Boolean, senderName: String, send
             Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End)) {
+                if (msg.outgoing) {
+                    // Group messages are sealed separately for every member with the static scheme.
+                    ProtectionBadge(BundleMode.STATIC, tint = m.signal.copy(alpha = 0.7f))
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(formatTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = m.textFaint)
                 if (msg.outgoing) {
                     Spacer(Modifier.width(5.dp))
@@ -281,10 +317,7 @@ fun GroupInfoScreen(container: AppContainer, state: MeshUiState, groupId: String
     val isCreator = group?.creatorId == me
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 4.dp, end = 16.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
-            Text("Group", style = MaterialTheme.typography.headlineSmall)
-        }
+        SubScreenBar(title = "Group", onBack = onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -298,7 +331,7 @@ fun GroupInfoScreen(container: AppContainer, state: MeshUiState, groupId: String
             item { SectionLabel("Members") }
             items(members, key = { it.nodeId }) { mm ->
                 val live = state.authenticatedLinks.any { it.nodeId == mm.nodeId }
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(name = mm.name, hue = MeshEngine.hueOf(mm.nodeId), size = 42.dp, live = live)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -367,7 +400,7 @@ fun GroupInfoScreen(container: AppContainer, state: MeshUiState, groupId: String
 @Composable
 fun GroupAvatar(hue: Float, size: androidx.compose.ui.unit.Dp) {
     val m = MaterialTheme.farhop
-    Box(Modifier.size(size).clip(CircleShape).background(avatarColor(hue, m.isDark)), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color(0xFF0B1220), modifier = Modifier.size(size / 2))
+    Box(Modifier.size(size).clip(CircleShape).background(avatarColor(hue, m.isDark)).border(1.dp, m.line, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Groups, contentDescription = null, tint = OnAccentInk, modifier = Modifier.size(size / 2))
     }
 }
