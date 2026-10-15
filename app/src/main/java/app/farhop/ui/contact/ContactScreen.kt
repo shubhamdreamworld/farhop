@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Verified
@@ -90,6 +91,8 @@ fun ContactScreen(
     var showMyCode by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
     val live = state.authenticatedLinks.any { it.nodeId == contactId }
 
     Box(Modifier.fillMaxSize()) {
@@ -184,11 +187,16 @@ fun ContactScreen(
                 Spacer(Modifier.height(8.dp))
                 GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                     Column {
-                        ManageRow(Icons.Rounded.Block, if (c.blocked) "Unblock" else "Block", if (c.blocked) "Links and messages allowed again" else "Refuse links and drop their messages", m.danger) {
-                            scope.launch { container.messages.setBlocked(contactId, !c.blocked) }
-                        }
+                        ManageRow(
+                            Icons.Rounded.Block,
+                            if (c.blocked) "Unblock" else "Block",
+                            if (c.blocked) "They can link and message you again." else "Disconnects now, hides the chat, drops anything they send. Unblock later from Nearby → Known.",
+                            m.danger,
+                        ) { confirmBlock = true }
                         Hairline()
-                        ManageRow(Icons.Rounded.DeleteOutline, "Delete conversation", "Removes the messages on this phone only", m.textMuted) { confirmDelete = true }
+                        ManageRow(Icons.Rounded.DeleteOutline, "Delete conversation", "Clears the chat on this phone and hides it until a new message arrives.", m.textMuted) { confirmDelete = true }
+                        Hairline()
+                        ManageRow(Icons.Rounded.PersonRemove, "Remove friend", "Forgets ${c.name} completely: keys, chat, friendship. They'd have to be added again.", m.textMuted) { confirmRemove = true }
                     }
                 }
                 Spacer(Modifier.height(40.dp))
@@ -213,9 +221,28 @@ fun ContactScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete conversation?") },
-            text = { Text("Messages are removed from this phone. Copies already carried by relays keep travelling until they expire.") },
-            confirmButton = { TextButton(onClick = { scope.launch { container.messages.deleteConversation(contactId) }; confirmDelete = false }) { Text("Delete", color = m.danger) } },
+            text = { Text("Messages are removed from this phone and the chat disappears from the list until something new arrives. Copies already carried by relays keep travelling until they expire.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { container.messages.deleteConversation(contactId); onBack() } }) { Text("Delete", color = m.danger) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmBlock) {
+        val blocked = contact?.blocked == true
+        AlertDialog(
+            onDismissRequest = { confirmBlock = false },
+            title = { Text(if (blocked) "Unblock ${contact?.name}?" else "Block ${contact?.name}?") },
+            text = { Text(if (blocked) "They'll be able to link with you and message you again." else "Any live link is dropped right now, the chat is hidden, and anything they send is thrown away. They are not told.") },
+            confirmButton = { TextButton(onClick = { confirmBlock = false; scope.launch { container.messages.setBlocked(contactId, !blocked); if (!blocked) onBack() } }) { Text(if (blocked) "Unblock" else "Block", color = if (blocked) m.signal else m.danger) } },
+            dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Remove ${contact?.name}?") },
+            text = { Text("Their keys, the chat and the friendship are deleted from this phone. If they message you again it arrives as a new friend request.") },
+            confirmButton = { TextButton(onClick = { confirmRemove = false; scope.launch { container.messages.removeFriend(contactId); onBack() } }) { Text("Remove", color = m.danger) } },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
         )
     }
 }

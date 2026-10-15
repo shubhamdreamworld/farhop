@@ -276,7 +276,7 @@ fun NearbyScreen(
                                 }
                                 append(" · last seen ${formatRelative(c.lastSeenAt)}")
                             },
-                            onClick = { if (c.mutual) onOpenChat(c.nodeId) else onOpenContact(c.nodeId) },
+                            onClick = { if (c.mutual && !c.blocked) onOpenChat(c.nodeId) else onOpenContact(c.nodeId) },
                             onLong = { onOpenContact(c.nodeId) },
                         )
                     }

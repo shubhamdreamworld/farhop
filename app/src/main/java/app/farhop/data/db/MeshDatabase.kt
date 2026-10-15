@@ -17,8 +17,9 @@ import androidx.room.RoomDatabase
         GroupMemberEntity::class,
         GroupDeliveryEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
+    autoMigrations = [androidx.room.AutoMigration(from = 3, to = 4)],
 )
 abstract class MeshDatabase : RoomDatabase() {
     abstract fun contacts(): ContactDao

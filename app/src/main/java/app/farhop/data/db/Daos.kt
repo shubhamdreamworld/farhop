@@ -57,6 +57,9 @@ interface ContactDao {
     @Query("UPDATE contacts SET lastSeenAt = :at WHERE nodeId = :id")
     suspend fun touch(id: String, at: Long)
 
+    @Query("UPDATE contacts SET archivedAt = :at WHERE nodeId = :id")
+    suspend fun setArchived(id: String, at: Long?)
+
     @Query("DELETE FROM contacts WHERE nodeId = :id")
     suspend fun delete(id: String)
 }
@@ -115,7 +118,8 @@ interface MessageDao {
         LEFT JOIN messages m ON m.id = (
             SELECT id FROM messages WHERE contactId = c.nodeId AND groupId IS NULL ORDER BY createdAt DESC LIMIT 1
         )
-        WHERE c.consentMine = 1 OR c.consentTheirs = 1
+        WHERE (c.consentMine = 1 OR c.consentTheirs = 1) AND c.blocked = 0
+          AND (c.archivedAt IS NULL OR (m.createdAt IS NOT NULL AND m.createdAt > c.archivedAt))
         ORDER BY COALESCE(m.createdAt, c.lastSeenAt) DESC
         """
     )

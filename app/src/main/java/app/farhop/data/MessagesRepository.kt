@@ -89,9 +89,17 @@ class MessagesRepository(
     suspend fun markRead(contactId: String) = db.messages().markRead(contactId)
     suspend fun markGroupRead(groupId: String) = db.messages().markGroupRead(groupId)
     suspend fun setVerified(contactId: String, verified: Boolean) = db.contacts().setVerified(contactId, verified)
-    suspend fun setBlocked(contactId: String, blocked: Boolean) = db.contacts().setBlocked(contactId, blocked)
+    suspend fun setBlocked(contactId: String, blocked: Boolean) = engine.setBlocked(contactId, blocked)
     suspend fun rename(contactId: String, name: String) = db.contacts().rename(contactId, name.trim().take(32))
-    suspend fun deleteConversation(contactId: String) = db.messages().deleteConversation(contactId)
+
+    /** Clears the chat on this phone and hides it until something new arrives. */
+    suspend fun deleteConversation(contactId: String) {
+        db.messages().deleteConversation(contactId)
+        db.contacts().setArchived(contactId, System.currentTimeMillis())
+    }
+
+    /** Forgets the person entirely: keys, consent, chat, forward-secret chains. They can request again later. */
+    suspend fun removeFriend(contactId: String) = engine.removeContact(contactId)
 
     /** Consent: send a friend request, or accept one. */
     suspend fun befriend(contactId: String): Boolean = engine.consent(contactId)

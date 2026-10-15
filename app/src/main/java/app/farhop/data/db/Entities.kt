@@ -44,6 +44,8 @@ data class ContactEntity(
     /** Their last status line, if they shared one. */
     val status: String? = null,
     val statusAt: Long = 0,
+    /** "Delete conversation": the chat stays hidden until a message newer than this arrives. */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val archivedAt: Long? = null,
 ) {
     val mutual: Boolean get() = consentMine && consentTheirs
 }

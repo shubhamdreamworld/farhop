@@ -628,6 +628,31 @@ class MeshEngine(
         return true
     }
 
+    /** Blocking drops any live link to them at once; unblocking lets them link again. */
+    suspend fun setBlocked(contactId: String, blocked: Boolean) {
+        db.contacts().setBlocked(contactId, blocked)
+        if (blocked) dropLinksTo(contactId)
+        refreshFriendFlags()
+    }
+
+    /** Removes the contact and everything tied to them on this phone. */
+    suspend fun removeContact(contactId: String) {
+        dropLinksTo(contactId)
+        db.messages().deleteConversation(contactId)
+        chains.forget(contactId)
+        db.contacts().delete(contactId)
+        refreshFriendFlags()
+    }
+
+    private suspend fun dropLinksTo(contactId: String) {
+        val eps = linksMutex.withLock { linkMap.values.filter { it.nodeId == contactId }.map { it.endpointId } }
+        eps.forEach { transport.disconnect(it) }
+        linksMutex.withLock {
+            eps.forEach { linkMap.remove(it) }
+            publishLinks()
+        }
+    }
+
     private suspend fun refreshFriendFlags() {
         linksMutex.withLock {
             for (l in linkMap.values) {
