@@ -204,16 +204,21 @@ private fun VoiceCard(vm: MeshViewModel, languageSetting: String) {
                     Transcriber.Status.NOT_ON_THIS_PHONE -> "Offline recognition not on this phone" to m.danger
                     Transcriber.Status.UNKNOWN -> "Offline recognition · status unknown" to m.textMuted
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(label, color)
-                    if (sup?.status == Transcriber.Status.DOWNLOADABLE) {
-                        TextButton(onClick = {
+                Pill(label, color)
+                if (sup?.status == Transcriber.Status.DOWNLOADABLE) {
+                    var requested by remember(language) { mutableStateOf(false) }
+                    TextButton(
+                        enabled = !requested,
+                        contentPadding = PaddingValues(0.dp),
+                        onClick = {
+                            requested = true
                             scope.launch {
                                 vm.transcriber.downloadModel(language)
+                                kotlinx.coroutines.delay(4_000) // give the system a moment before asking again
                                 refresh++
                             }
-                        }) { Text("Download", color = m.signal) }
-                    }
+                        },
+                    ) { Text(if (requested) "Download requested…" else "Download language pack for ${languageLabel(language)}", color = if (requested) m.textMuted else m.signal) }
                 }
                 Text(
                     "When a contact is out of range, a push-to-talk burst is turned into text by Android's on-device recogniser and sent as a message. " +

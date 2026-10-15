@@ -55,8 +55,10 @@ pipe (`RecognizerIntent.EXTRA_AUDIO_SOURCE`). That means:
 Settings → Voice shows the real status for the chosen language ("Voice-to-text
 language", default: device locale). Recognition quality and language coverage are
 whatever the phone's recogniser provides; the transcript is never edited by Farhop.
-Verified so far on the build/test side only; it has not yet been exercised on a
-physical Android 13+ phone.
+Verified so far: the support query, language picker and download request on an
+Android 14 (Google APIs) emulator, which reports on-device recognition present but
+no language pack it can fetch. The transcription path itself has not yet been
+exercised on a physical Android 13+ phone with a pack installed.
 
 ## What is deliberately not here yet
 
