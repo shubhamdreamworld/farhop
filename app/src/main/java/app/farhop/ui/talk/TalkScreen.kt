@@ -30,6 +30,10 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.SettingsVoice
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -87,7 +91,7 @@ import kotlinx.coroutines.launch
  * same transcript can be sent on demand with "Send as message".
  */
 @Composable
-fun TalkScreen(container: AppContainer, state: MeshUiState) {
+fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> Unit = {}) {
     val ptt = container.ptt
     val pttState by ptt.state.collectAsStateWithLifecycle()
     val lastBurst by ptt.lastBurst.collectAsStateWithLifecycle()
@@ -125,6 +129,32 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
 
     Column(Modifier.fillMaxSize()) {
         MeshHeader(title = "Talk", state = state, subtitle = "Half-duplex push-to-talk · encrypted per frame")
+
+        // The walkie face: big button, channels, hardware key. One tap away, always.
+        val walkieOn by container.walkie.settings.collectAsStateWithLifecycle()
+        Row(
+            Modifier
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(m.surface2)
+                .border(1.dp, if (walkieOn.enabled) m.signal.copy(alpha = 0.55f) else m.lineBright, RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpenWalkie)
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Radio, contentDescription = null, tint = m.signal, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Open walkie", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (walkieOn.enabled) "Walkie mode is on · the volume key talks" else "Big button, channels, replay · turn on Walkie mode in Settings for the volume key",
+                    style = MaterialTheme.typography.bodySmall, color = m.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = m.signal)
+        }
 
         if (entries.isEmpty()) {
             EmptyState(
@@ -190,7 +220,8 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
             val accent = when (mode) {
                 PttEngine.Mode.TALKING -> m.signal
                 PttEngine.Mode.RECORDING -> m.queued
-                PttEngine.Mode.RECEIVING -> m.verified
+                PttEngine.Mode.RECEIVING, PttEngine.Mode.REPLAY -> m.verified
+                PttEngine.Mode.VOX -> m.queued
                 PttEngine.Mode.IDLE -> if (transcribing) m.queued else m.textMuted
             }
 
@@ -234,8 +265,8 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                         .background(
                             when (mode) {
                                 PttEngine.Mode.TALKING -> Brush.radialGradient(listOf(Color(0xFF7CF2DD), m.signal))
-                                PttEngine.Mode.RECORDING -> Brush.radialGradient(listOf(m.queued.copy(alpha = 0.95f), m.queued.copy(alpha = 0.6f)))
-                                PttEngine.Mode.RECEIVING -> Brush.radialGradient(listOf(m.verified.copy(alpha = 0.9f), m.verified.copy(alpha = 0.55f)))
+                                PttEngine.Mode.RECORDING, PttEngine.Mode.VOX -> Brush.radialGradient(listOf(m.queued.copy(alpha = 0.95f), m.queued.copy(alpha = 0.6f)))
+                                PttEngine.Mode.RECEIVING, PttEngine.Mode.REPLAY -> Brush.radialGradient(listOf(m.verified.copy(alpha = 0.9f), m.verified.copy(alpha = 0.55f)))
                                 PttEngine.Mode.IDLE -> Brush.radialGradient(listOf(m.surface4, m.surface3))
                             },
                         )
@@ -279,6 +310,8 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                     PttEngine.Mode.TALKING -> "${pttState.framesSent * PttEngine.FRAME_MS / 1000}s · ${pttState.framesSent} frames"
                     PttEngine.Mode.RECORDING -> "${pttState.capturedMs / 1000}s of ${Transcriber.MAX_BURST_MS / 1000}s · transcribed on this phone when you let go"
                     PttEngine.Mode.RECEIVING -> "Release-to-listen · ${pttState.framesReceived} frames"
+                    PttEngine.Mode.REPLAY -> "Replaying the last transmission"
+                    PttEngine.Mode.VOX -> "Voice-activated · open the Walkie screen to see it"
                     PttEngine.Mode.IDLE -> when {
                         notice != null -> notice!!
                         targetLink != null && targetContact?.verified == true -> "Verified contact · direct link"
