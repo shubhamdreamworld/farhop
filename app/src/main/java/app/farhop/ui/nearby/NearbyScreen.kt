@@ -138,6 +138,47 @@ fun NearbyScreen(
                     Radar(state, byNode, Modifier.fillMaxWidth().height(290.dp).padding(bottom = 8.dp))
                 }
 
+                // Privacy posture: by default strangers see only random presence tags.
+                item(key = "posture") {
+                    GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (state.settings.discoverable) "Discoverable to new people" else "Invisible to strangers",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    if (state.settings.discoverable) "Nearby phones can introduce themselves; you'll get a message request."
+                                    else "Only people whose code you've scanned (or who scanned yours) can recognise you. Others just see random tags — and can still carry your sealed messages.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = m.textMuted,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    when {
+                                        !state.running -> "Mesh off"
+                                        state.schedule.advertiseOnly -> "Battery ${state.powerTier.name.lowercase()}: advertising only, not scanning"
+                                        state.schedule.continuous -> "Scanning continuously (${state.powerTier.name.lowercase()})"
+                                        state.scanning -> "Scanning · ${state.powerTier.name.lowercase()} cycle ${state.schedule.onMs / 1000}s on / ${state.schedule.offMs / 1000}s off"
+                                        else -> "Resting between scans · ${state.powerTier.name.lowercase()} cycle ${state.schedule.onMs / 1000}s on / ${state.schedule.offMs / 1000}s off"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (state.scanning) m.signal else m.textFaint,
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            androidx.compose.material3.TextButton(onClick = { vm.setDiscoverable(!state.settings.discoverable) }) {
+                                Text(if (state.settings.discoverable) "Go invisible" else "Be discoverable", color = m.signal)
+                            }
+                        }
+                        if (state.running && !state.schedule.continuous) {
+                            androidx.compose.material3.TextButton(onClick = { vm.boost() }, contentPadding = PaddingValues(0.dp)) {
+                                Text("Scan continuously for 10 min", color = m.signal)
+                            }
+                        }
+                    }
+                }
+
                 val linked = state.authenticatedLinks
                 if (linked.isNotEmpty()) {
                     item(key = "linked-label") { SectionLabel("Linked") }
@@ -159,7 +200,23 @@ fun NearbyScreen(
                     }
                 }
 
-                val connecting = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.authenticated == false }
+                val anon = state.anonymousLinks
+                if (anon.isNotEmpty()) {
+                    item(key = "anon-label") { SectionLabel("Relay-only links") }
+                    items(anon, key = { "anon-" + it.endpointId }) { link ->
+                        PeerRow(
+                            name = "Anonymous Farhop phone",
+                            hue = 40f,
+                            verified = false,
+                            live = true,
+                            detail = "Neither side revealed identity · carrying sealed bundles · ↑${link.bundlesSent} ↓${link.bundlesReceived}",
+                            onClick = {},
+                            onLong = {},
+                        )
+                    }
+                }
+
+                val connecting = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.let { l -> !l.authenticated && !l.anonymous } == true }
                 if (connecting.isNotEmpty()) {
                     item(key = "connecting-label") { SectionLabel("Connecting") }
                     items(connecting, key = { "ep-" + it.id }) { ep ->
@@ -271,7 +328,7 @@ private fun Radar(state: MeshUiState, byNode: Map<String, ContactEntity>, modifi
                 )
             }
             // Connecting endpoints on the outer ring.
-            val pending = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.authenticated == false }
+            val pending = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.let { l -> !l.authenticated && !l.anonymous } == true }
             pending.forEachIndexed { i, ep ->
                 val angle = angleFor(ep.id, i, pending.size)
                 Box(

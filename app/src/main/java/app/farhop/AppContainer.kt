@@ -13,6 +13,7 @@ import app.farhop.transport.NearbyTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Hand-wired dependency graph. Small enough that a DI framework would add more
@@ -23,6 +24,9 @@ class AppContainer(context: Context) {
     private val app = context.applicationContext
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** True while the activity is started; feeds the power policy. */
+    val appForeground = MutableStateFlow(false)
 
     val identityKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_IDENTITY) }
     val storageKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_STORAGE) }

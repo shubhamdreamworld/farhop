@@ -1,95 +1,167 @@
-# Wire protocol v1
+# Wire protocol v2
 
 Every datagram on a link is one CBOR-encoded `Frame`. Frames are at most
 32 KiB (Nearby BYTES payload limit); bundles at most 24 KiB; text 4000 chars.
+v1 frames are rejected (nothing was deployed on v1).
 
 ```
-Frame { v: 1, t: type, hello?, auth?, bundle?, have?, voice? }
+Frame { v: 2, t: type, probe?, hello?, helloEnc?, auth?, relayHello?, summary?, bundle?, have?, voice? }
 ```
 
 | `t` | Name | Scope | Purpose |
 |---|---|---|---|
-| 1 | HELLO | link | public keys, display name, 32-byte nonce, relay flag, capabilities |
-| 2 | AUTH | link | Ed25519 proof of possession over both nonces and both keys |
-| 3 | BUNDLE | end-to-end | an encrypted, signed DTN bundle |
-| 4 | HAVE | link | "I now hold bundle *id*" — stops re-offers, drives delivery state |
-| 5 | VOICE | link | one encrypted PTT frame |
-| 6 | PING | link | reserved |
+| 1 | PROBE | link | private presence tags + 32-byte nonce + open/relay flags; reveals no identity |
+| 2 | HELLO | link | identity material — clear (`hello`, both sides discoverable) or sealed to the matched contact (`helloEnc`) |
+| 3 | AUTH | link | Ed25519 proof of possession over both nonces, both keys and our ephemeral key |
+| 4 | RELAY_HELLO | link | "let's just move bundles": an anonymous relay-only link |
+| 5 | SUMMARY | link | Bloom filter of held bundle ids + Bloom filter of delivered ids |
+| 6 | BUNDLE | end-to-end | an encrypted, signed DTN bundle |
+| 7 | HAVE | link | "I now hold bundle *id*" — stops re-offers, drives delivery state |
+| 8 | VOICE | link | one encrypted PTT frame (identified links only) |
+| 9 | PING | link | reserved |
 
-Frames of type 3–5 are ignored until the link is authenticated.
+SUMMARY/BUNDLE/HAVE need a *ready* link (authenticated or anonymous); VOICE needs an authenticated one.
 
 ## Identity
 
-- Signing key: Ed25519. Agreement key: X25519. Both generated on device.
+- Signing key Ed25519, agreement key X25519, encapsulation key ML-KEM-768 (1184 B). All generated on device.
 - `nodeId = SHA-256(signPub)[0..16]`. Appears in bundle headers; is what relays route on.
 - Fingerprint shown to users: full `SHA-256(signPub)` as 64 hex chars.
-- Contact card (QR): `farhop://c?d=<base64url(CBOR ContactCard{name, signPub, dhPub})>`.
+- Contact card (QR): `farhop://c?d=<base64url(CBOR ContactCard{v:2, name, signPub, dhPub, kemHash})>`.
+  The KEM key is too large for a reliable QR, so the card binds `SHA-256(kemPub)`;
+  the key itself arrives in the first Hello and is checked against the hash.
+- The advertised Nearby endpoint name is 8 random hex chars, re-rolled every 15-minute epoch.
+
+## Private presence (PROBE)
+
+```
+K_pair  = HKDF(X25519(myDh, theirDh), "", "farhop/pair/v1")              identical on both sides
+tag(e)  = HMAC-SHA256(K_pair, "farhop/presence/v1" ‖ e)[0..8]           e = unix_ms / 15 min
+Probe   { epoch, nonce[32], tags = ‖ tag(e), tag(e−1) for every unblocked contact, open, relay }
+```
+
+Tags are shuffled and padded with random ones to a multiple of 8 (max 512), so
+a stranger sees neither who we know nor how many. The receiver computes
+`tag(e−1), tag(e), tag(e+1)` for each of its own contacts and intersects.
+
+| Outcome | Next frame |
+|---|---|
+| a tag matched contact C | `helloEnc` = ChaCha20-Poly1305(K_hello, nonce = stream‖0, aad = nonceMine‖nonceTheirs, CBOR(HelloBody)) with `K_hello = HKDF(K_pair, nonce_low‖nonce_high, "farhop/hello/v1")`; `stream` = 1 for the lower signing key, 2 for the other |
+| no match, both `open` | clear `hello` (a stranger introduction → contact stored as a *message request*) |
+| no match, both `relay` | `RELAY_HELLO{session[8]}` → anonymous link, bundles only |
+| otherwise | disconnect |
+
+A peer that matched us (it holds our key, we don't hold theirs — e.g. it scanned
+our code) sends `helloEnc` we cannot open; we answer with RELAY_HELLO unless we
+are discoverable, in which case we introduce ourselves in clear.
 
 ## Link authentication
 
 ```
-A → B : Hello(signPubA, dhPubA, nameA, nonceA, relayA, capsA)
-B → A : Hello(signPubB, dhPubB, nameB, nonceB, relayB, capsB)
-A → B : Auth( Ed25519_A("farhop/auth/v1" ‖ nonceB ‖ nonceA ‖ signPubA ‖ signPubB) )
-B → A : Auth( Ed25519_B("farhop/auth/v1" ‖ nonceA ‖ nonceB ‖ signPubB ‖ signPubA) )
+HelloBody { signPub, dhPub, kemPub, ephPub, name, relay, caps }
+A → B : Auth( Ed25519_A("farhop/auth/v2" ‖ nonceB ‖ nonceA ‖ signPubA ‖ signPubB ‖ ephPubA) )
+B → A : Auth( Ed25519_B("farhop/auth/v2" ‖ nonceA ‖ nonceB ‖ signPubB ‖ signPubA ‖ ephPubB) )
+shared = X25519(ephA, ephB) ‖ X25519(staticA, staticB)
+salt   = nonce_low ‖ nonce_high                       (ordered by signing key)
+voice  = HKDF(shared, salt, "farhop/voice/v2")
+root   = HKDF(shared, salt, "farhop/root/v2")         → SessionChains.establish
 ```
 
-The peer's nonce comes first in the signed string, so a signature is bound to
-this link and cannot be replayed or reflected. A Hello whose signing key equals
-our own (cloned install) or that belongs to a blocked contact ends the link.
+The peer's nonce comes first, so a signature is bound to this link and cannot
+be replayed or reflected; the ephemeral key is signed so the root is bound to
+the authenticated identity. A Hello whose signing key equals our own (cloned
+install) or that belongs to a blocked contact ends the link; a sealed Hello
+whose signing key differs from the matched contact's ends the link.
 
-Voice key for the link: `HKDF(X25519(dhPrivA, dhPubB), salt = nonce_low ‖ nonce_high, "farhop/voice/v1")`,
-where nonces are ordered by comparing signing keys so both sides agree.
+## Forward-secret chains
+
+```
+chainId = HKDF(root, "", "farhop/chain-id/v1")[0..4]
+K_0     = HKDF(root, "", "farhop/chain/v1")       period_0 = unix_ms / 24 h at the handshake
+K_{p+1} = HKDF(K_p, "", "farhop/chain-next/v1")
+```
+
+Stored per chain: only the key of the oldest retained period (`today − TTL − 1`),
+derived forward on demand; `advance()` moves that floor once a minute. A later
+theft of the phone cannot recover keys below the floor, so bundles sealed
+before it stay sealed even with the long-term X25519 key in hand. Each new
+authenticated link makes a fresh chain (post-compromise recovery); superseded
+chains are kept TTL + 2 days so in-flight mail still opens.
 
 ## Bundle
 
 ```
-BundleHeader { id[16], src[16], srcDh[32], dst[16], created, expires, kind, maxHops }
-Bundle       { h, hops, eph[32], ct, sig[64] }
-Payload      { senderSignPub[32], senderName, text?, ackOf?[16], audio? }   (inside ct)
+BundleHeader { id[16], src[16], srcDh[32], dst[16], created, expires, kind, maxHops,
+               mode, chain?[4], period, kem?[1088] }
+Bundle       { h, hops, copies, eph[32], ct, sig[64] }
+Payload      { senderSignPub[32], senderName, text?, ackOf?[16], audio?, pad? }   (inside ct)
 ```
+
+| `mode` bit | meaning |
+|---|---|
+| 1 STATIC | X25519 ephemeral-static + static-static (always) |
+| 2 RATCHET | `chain`/`period` name a per-contact chain key mixed into the bundle key |
+| 4 PQ | `kem` is an ML-KEM-768 ciphertext to the recipient's KEM key |
 
 | kind | meaning |
 |---|---|
-| 1 | TEXT — a `text` body starting with `"🎙 "` (U+1F399, space) is a push-to-talk burst transcribed on the sender's phone; readers may strip the prefix and show a mic glyph, nothing else differs on the wire |
+| 1 | TEXT — a `text` body starting with `"🎙 "` is a push-to-talk burst transcribed on the sender's phone |
 | 2 | ACK — `ackOf` names the delivered bundle; only the real recipient can produce it |
 | 3 | VOICE_NOTE (reserved) |
 
 ### Sealing
 
 ```
-eph   = fresh X25519 key pair
-ss1   = X25519(eph.priv, dst.dhPub)
-ss2   = X25519(sender.dhPriv, dst.dhPub)
-key   = HKDF-SHA256(ss1 ‖ ss2, salt = h.id, info = "farhop/bundle/v1")
-ct    = ChaCha20-Poly1305(key, nonce = 0¹², aad = CBOR(h), CBOR(payload))
-sig   = Ed25519(sender.signPriv, CBOR(h) ‖ eph.pub ‖ ct)
+eph    = fresh X25519 key pair
+ss1    = X25519(eph.priv, dst.dhPub)
+ss2    = X25519(sender.dhPriv, dst.dhPub)
+K_p    = chain key for the current period            if RATCHET
+ss_pq  = ML-KEM-768.Encaps(dst.kemPub) → (ss, kem)   if PQ
+key    = HKDF-SHA256(ss1 ‖ ss2 ‖ [K_p] ‖ [ss_pq], salt = h.id, info = "farhop/bundle/v2/" ‖ mode)
+ct     = ChaCha20-Poly1305(key, nonce = 0¹², aad = CBOR(h), CBOR(payload + pad))
+sig    = Ed25519(sender.signPriv, CBOR(h) ‖ eph.pub ‖ ct)
 ```
 
-The nonce is constant because the key is unique per bundle (fresh `eph`, random
-128-bit `id` in the salt). `hops` is the only mutable field and is outside the
-signature; relays increment it. `AAD = CBOR(h)` means a relay that edits
-`expires`, `dst` or `maxHops` makes the bundle undecryptable.
+`pad` is random filler that rounds the serialized payload up to the next bucket
+(256 … 16384 B) so ciphertext length says little about content. The nonce is
+constant because the key is unique per bundle. `hops` and `copies` are the only
+mutable fields and sit outside the signature; `mode`, `chain`, `period` and `kem`
+are inside the signed, AAD-bound header, so a relay cannot strip a layer.
 
 ### Opening (recipient only)
 
-1. `h.dst == my nodeId`, key sizes sane.
-2. Derive `key` with my `dhPriv`, `eph` and `h.srcDh`; AEAD-open with `aad = CBOR(h)`.
-3. `SHA-256(payload.senderSignPub)[0..16] == h.src` — the claimed signer is the header's source.
-4. `Ed25519.verify(payload.senderSignPub, CBOR(h) ‖ eph ‖ ct, sig)`.
+1. `h.dst == my nodeId`, key sizes sane, STATIC bit set.
+2. RATCHET → look up `(chain, period)`; unknown chain or an erased period → drop.
+3. PQ → decapsulate `kem` with my KEM private key.
+4. Derive `key`, AEAD-open with `aad = CBOR(h)`.
+5. `SHA-256(payload.senderSignPub)[0..16] == h.src`, then `Ed25519.verify(... CBOR(h) ‖ eph ‖ ct, sig)`.
 
 Any failure → bundle dropped silently (no oracle to the relay).
+
+### Routing: binary Spray-and-Wait
+
+The source sets `copies = L` (default 4, max 8). Handing a bundle to a relay
+gives it `⌊copies/2⌋` and keeps the rest; a bundle down to 1 copy is only ever
+delivered to its destination ("wait" phase). Delivery to the destination always
+sends regardless of copies. Offers skip ids the peer's SUMMARY Bloom says it
+already holds.
 
 ### Relay rules (`MeshEngine.onBundle`)
 
 - Reject if not well-formed: wrong sizes, `hops > maxHops`, `maxHops > 16`,
-  expired, TTL > 14 days, `created` more than 6 h in the future.
+  `copies ∉ 1..8`, expired, TTL > 14 days, `created` more than 6 h in the future,
+  mode/field mismatch.
 - Dedup on `id`; reply HAVE.
 - For us → open, store, ACK. Not for us → only if relaying is enabled,
-  `hops+1 ≤ maxHops`, per-peer held bytes ≤ quota/4, and global quota can be met
-  by evicting the oldest carried bundles.
+  `hops+1 ≤ maxHops`, per-source budget not exceeded (200 carried bundles for
+  verified/accepted contacts, 20 for anyone else), untrusted sources together
+  ≤ ¼ of the quota, per-peer held bytes ≤ ¼ of the quota, and the global quota
+  can be met by evicting carried bundles (most-forwarded first, then
+  soonest-to-expire, then oldest).
 - Never send a bundle back to the peer it came from, to its source, or to a peer
-  that already has it (`handoffs`).
+  that already has it (`handoffs` or SUMMARY).
+- A peer's *delivered* Bloom may retire bundles we carry for others; our own
+  messages become DELIVERED only through a signed ACK we open.
 
 ## Voice frame
 

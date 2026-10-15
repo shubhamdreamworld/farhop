@@ -33,6 +33,9 @@ class IdentityStore(context: Context, private val keystore: KeystoreWrap) {
         @ByteString val dhPriv: ByteArray,
         @ByteString val dhPub: ByteArray,
         val createdAt: Long,
+        /** Added in v2; a v1 blob gets a fresh KEM pair on first load. */
+        @ByteString val kemPriv: ByteArray? = null,
+        @ByteString val kemPub: ByteArray? = null,
     )
 
     private val file = File(context.filesDir, "identity.bin")
@@ -53,14 +56,22 @@ class IdentityStore(context: Context, private val keystore: KeystoreWrap) {
                 return@withContext null
             }
             val blob = cbor.decodeFromByteArray(Blob.serializer(), plain)
-            LocalIdentity(blob.name, blob.signPriv, blob.signPub, blob.dhPriv, blob.dhPub, blob.createdAt)
+            val (kemPriv, kemPub) = if (blob.kemPriv != null && blob.kemPub != null) {
+                blob.kemPriv to blob.kemPub
+            } else {
+                Crypto.Kem.generate().let { it.priv to it.pub }
+            }
+            val id = LocalIdentity(blob.name, blob.signPriv, blob.signPub, blob.dhPriv, blob.dhPub, kemPriv, kemPub, blob.createdAt)
+            if (blob.kemPriv == null) persist(id) // upgrade v1 -> v2 on disk
+            id
         }.also { _identity.value = it }
     }
 
     suspend fun create(name: String): LocalIdentity = mutex.withLock {
         val sign = Crypto.generateSign()
         val dh = Crypto.generateDh()
-        val id = LocalIdentity(name.trim(), sign.priv, sign.pub, dh.priv, dh.pub, System.currentTimeMillis())
+        val kem = Crypto.Kem.generate()
+        val id = LocalIdentity(name.trim(), sign.priv, sign.pub, dh.priv, dh.pub, kem.priv, kem.pub, System.currentTimeMillis())
         persist(id)
         _identity.value = id
         id
@@ -68,13 +79,13 @@ class IdentityStore(context: Context, private val keystore: KeystoreWrap) {
 
     suspend fun rename(name: String) = mutex.withLock {
         val old = _identity.value ?: return@withLock
-        val renamed = LocalIdentity(name.trim(), old.signPriv, old.signPub, old.dhPriv, old.dhPub, old.createdAt)
+        val renamed = LocalIdentity(name.trim(), old.signPriv, old.signPub, old.dhPriv, old.dhPub, old.kemPriv, old.kemPub, old.createdAt)
         persist(renamed)
         _identity.value = renamed
     }
 
     private suspend fun persist(id: LocalIdentity) = withContext(Dispatchers.IO) {
-        val blob = Blob(1, id.name, id.signPriv, id.signPub, id.dhPriv, id.dhPub, id.createdAt)
+        val blob = Blob(2, id.name, id.signPriv, id.signPub, id.dhPriv, id.dhPub, id.createdAt, id.kemPriv, id.kemPub)
         val wrapped = keystore.wrap(cbor.encodeToByteArray(Blob.serializer(), blob), AAD)
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeBytes(wrapped)

@@ -15,10 +15,23 @@ interface Transport {
     val events: SharedFlow<TransportEvent>
     val endpoints: StateFlow<Map<String, Endpoint>>
     val state: StateFlow<TransportState>
+    /** Whether discovery (the expensive radio scan) is currently on. */
+    val discovering: StateFlow<Boolean>
 
-    /** Advertise under [localName] and discover others. Idempotent. */
+    /** Advertise under [localName] and start discovering. Idempotent. */
     fun start(localName: String)
     fun stop()
+
+    /**
+     * Turn the scan side on or off without touching advertising or existing
+     * links. This is the battery knob: advertising is nearly free, scanning
+     * is not (see docs/architecture.md, "Power policy").
+     */
+    fun setDiscovery(enabled: Boolean)
+
+    /** Re-advertise under a new random name so no stable identifier is broadcast. */
+    fun rotateName(localName: String)
+
     fun connect(endpointId: String)
     fun disconnect(endpointId: String)
     /** Fire-and-forget; returns false if the endpoint is not connected. */

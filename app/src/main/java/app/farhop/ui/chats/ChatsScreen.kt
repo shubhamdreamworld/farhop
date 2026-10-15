@@ -182,6 +182,12 @@ private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit)
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.width(8.dp))
+                if (!c.accepted && !c.blocked) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp)).background(m.queued.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text("Request", style = MaterialTheme.typography.labelSmall, color = m.queued, fontWeight = FontWeight.SemiBold) }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     c.lastAt?.let { formatRelative(it) } ?: formatRelative(c.lastSeenAt),
                     style = MaterialTheme.typography.labelSmall,

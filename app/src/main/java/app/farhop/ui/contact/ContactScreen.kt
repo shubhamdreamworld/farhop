@@ -240,7 +240,7 @@ private fun ManageRow(icon: ImageVector, title: String, body: String, tint: Colo
 fun MyCodeSheet(me: LocalIdentity, onDismiss: () -> Unit) {
     val m = MaterialTheme.farhop
     val density = LocalDensity.current
-    val text = remember(me) { Qr.encodeCard(ContactCard(name = me.name, signPub = me.signPub, dhPub = me.dhPub)) }
+    val text = remember(me) { Qr.encodeCard(ContactCard(name = me.name, signPub = me.signPub, dhPub = me.dhPub, kemHash = me.kemHash)) }
     val sizePx = with(density) { 240.dp.roundToPx() }
     val bitmap = remember(text, sizePx) { Qr.bitmap(text, sizePx, dark = 0xFF0B1220.toInt(), light = 0xFFFFFFFF.toInt()) }
 

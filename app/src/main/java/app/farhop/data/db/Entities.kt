@@ -4,6 +4,15 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+object MetVia {
+    /** Met on a direct link (contact-matched or open introduction). */
+    const val LINK = 0
+    /** Scanned their QR card in person. */
+    const val QR = 1
+    /** First heard from them through a relayed message. */
+    const val RELAY = 2
+}
+
 /** A peer we have met (over a link, through a relay, or by scanning a QR). */
 @Entity(tableName = "contacts")
 data class ContactEntity(
@@ -20,6 +29,13 @@ data class ContactEntity(
     val hue: Float,
     /** Set when a Hello/QR arrives with a different key for the same name. */
     val keyChangedAt: Long? = null,
+    /** ML-KEM-768 public key once a Hello delivered it; enables hybrid PQ sealing. */
+    val kemPub: ByteArray? = null,
+    /** SHA-256 of the KEM key from a QR card, to check the Hello against. */
+    val kemHash: ByteArray? = null,
+    /** False for people who introduced themselves and have not been accepted yet. */
+    val accepted: Boolean = true,
+    val metVia: Int = MetVia.LINK,
 )
 
 object MessageState {
@@ -53,7 +69,7 @@ data class MessageEntity(
 object BundleState {
     /** Stored and eligible for forwarding. */
     const val HELD = 0
-    /** Opened by us (we were the destination). Kept briefly for dedup. */
+    /** Opened by us (we were the destination) or known delivered. Kept briefly for dedup / gossip. */
     const val DELIVERED = 1
     const val EXPIRED = 2
 }
@@ -66,7 +82,7 @@ object BundleOrigin {
 /** The DTN store: every bundle we hold, ours or carried for others. */
 @Entity(
     tableName = "bundles",
-    indices = [Index("state"), Index("dstId"), Index("expiresAt")],
+    indices = [Index("state"), Index("dstId"), Index("srcId"), Index("expiresAt")],
 )
 data class BundleEntity(
     @PrimaryKey val id: String,
@@ -76,7 +92,10 @@ data class BundleEntity(
     val expiresAt: Long,
     val hops: Int,
     val maxHops: Int,
+    /** Remaining spray copies we may hand to relays (binary Spray-and-Wait). */
+    val copies: Int,
     val kind: Int,
+    val mode: Int,
     /** Serialized [app.farhop.protocol.Bundle] as a CBOR Frame payload. */
     val bytes: ByteArray,
     val sizeBytes: Int,
@@ -84,6 +103,8 @@ data class BundleEntity(
     val origin: Int,
     val receivedFrom: String?,
     val receivedAt: Long,
+    /** How many peers we handed this to; most-forwarded bundles are evicted first. */
+    val forwardCount: Int = 0,
 )
 
 /** Which peers already hold which bundle, so we never offer one twice. */
@@ -104,4 +125,19 @@ data class EncounterEntity(
     val at: Long,
     val bundlesSent: Int,
     val bundlesReceived: Int,
+)
+
+/**
+ * A forward-secret key chain shared with one contact, rooted in an ephemeral
+ * handshake on a direct link. [keyEnc] holds the chain key for [period]
+ * (Keystore-wrapped); older periods are unrecoverable once advanced.
+ */
+@Entity(tableName = "chains", indices = [Index("contactId")])
+data class SessionChainEntity(
+    @PrimaryKey val chainId: String,
+    val contactId: String,
+    val keyEnc: ByteArray,
+    val period: Long,
+    val createdAt: Long,
+    val lastUsedAt: Long,
 )

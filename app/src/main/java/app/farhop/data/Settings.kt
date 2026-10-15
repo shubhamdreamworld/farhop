@@ -14,6 +14,15 @@ import kotlinx.coroutines.flow.map
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore("settings")
 
+object PowerMode {
+    /** Adapt to battery, screen and foreground state. */
+    const val AUTO = 0
+    /** Scan continuously: fastest discovery, highest drain. */
+    const val REACHABLE = 1
+    /** Always behave as if the battery were low. */
+    const val SAVER = 2
+}
+
 data class MeshSettings(
     /** Carry bundles for other people. Off = this phone only sends and receives its own. */
     val relayEnabled: Boolean = true,
@@ -22,11 +31,20 @@ data class MeshSettings(
     val privateNotifications: Boolean = true,
     val blockScreenshots: Boolean = false,
     val ttlHours: Int = 72,
-    val maxHops: Int = 8,
+    val maxHops: Int = 7,
     val storageQuotaMb: Int = 64,
     val onboarded: Boolean = false,
     /** BCP-47 tag for on-device voice-to-text, or "" for the device locale. */
     val voiceTextLanguage: String = "",
+    /**
+     * Introduce ourselves to phones that are not contacts yet. Off (default)
+     * means strangers only ever see random presence tags; new contacts are made
+     * by scanning codes. Relaying for strangers still works either way.
+     */
+    val discoverable: Boolean = false,
+    val powerMode: Int = PowerMode.AUTO,
+    /** Initial spray copies for binary Spray-and-Wait (1 = direct delivery only). */
+    val sprayCopies: Int = 4,
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -43,6 +61,9 @@ class SettingsRepository(private val context: Context) {
         val quota = intPreferencesKey("storage_quota_mb")
         val onboarded = booleanPreferencesKey("onboarded")
         val voiceLang = stringPreferencesKey("voice_text_language")
+        val discoverable = booleanPreferencesKey("discoverable")
+        val powerMode = intPreferencesKey("power_mode")
+        val spray = intPreferencesKey("spray_copies")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -57,6 +78,9 @@ class SettingsRepository(private val context: Context) {
             storageQuotaMb = p[K.quota] ?: d.storageQuotaMb,
             onboarded = p[K.onboarded] ?: d.onboarded,
             voiceTextLanguage = p[K.voiceLang] ?: d.voiceTextLanguage,
+            discoverable = p[K.discoverable] ?: d.discoverable,
+            powerMode = p[K.powerMode] ?: d.powerMode,
+            sprayCopies = p[K.spray] ?: d.sprayCopies,
         )
     }
 
@@ -71,4 +95,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setStorageQuotaMb(v: Int) = context.store.edit { it[K.quota] = v.coerceIn(8, 1024) }
     suspend fun setOnboarded(v: Boolean) = context.store.edit { it[K.onboarded] = v }
     suspend fun setVoiceTextLanguage(v: String) = context.store.edit { it[K.voiceLang] = v.trim().take(35) }
+    suspend fun setDiscoverable(v: Boolean) = context.store.edit { it[K.discoverable] = v }
+    suspend fun setPowerMode(v: Int) = context.store.edit { it[K.powerMode] = v.coerceIn(0, 2) }
+    suspend fun setSprayCopies(v: Int) = context.store.edit { it[K.spray] = v.coerceIn(1, 8) }
 }

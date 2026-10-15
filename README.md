@@ -38,6 +38,22 @@ other Farhop phones until it meets its recipient.
   on-device recogniser, then sent as an ordinary encrypted text bundle ("🎙 …") that
   rides the mesh like any message. After a live burst, "Send as message" does the same
   on demand. No cloud API, no bundled model, nothing uploaded. See the support note below.
+- **Private presence** — phones recognise contacts through pairwise rotating tags
+  (HMAC over a 15-minute epoch, padded so even the count is hidden); strangers see a
+  random name and random tags, and only carry sealed bundles. *Discoverable* is off
+  by default; when on, introductions arrive as message requests.
+- **Forward secrecy + post-quantum** — every direct link seeds a per-contact one-way
+  key chain (Briar-style period rotation; old period keys are erased) and every
+  bundle to a contact whose ML-KEM-768 key is known carries a hybrid X25519 + ML-KEM
+  encapsulation. Payloads are bucket-padded. The chat header shows which layers apply.
+- **Battery policy** — scanning is duty-cycled by battery, charging, screen and
+  foreground state (continuous → 10/20 s → 3/27 s stretching to 2 min → 3/57 s to
+  5 min → advertise-only), with a 10-minute "reachable now" boost. Advertising, which
+  costs almost nothing, never stops.
+- **Spray-and-wait routing** — bundles carry a copy budget (default 4) halved at every
+  hand-off instead of flooding; peers exchange Bloom filters of what they hold and what
+  was delivered; eviction prefers most-forwarded, then soonest-expiring; per-source
+  budgets are tiered by trust.
 - **Privacy defaults** — private notifications, no backups, no location, optional
   screenshot blocking, encrypted message bodies at rest.
 
@@ -60,9 +76,17 @@ Android 14 (Google APIs) emulator, which reports on-device recognition present b
 no language pack it can fetch. The transcription path itself has not yet been
 exercised on a physical Android 13+ phone with a pack installed.
 
+## Research
+
+`reports/Offline mesh messenger techniques.md` is the literature review this
+design follows (DTN routing, interruption-tolerant transfer, low-bitrate voice,
+asynchronous PQ/forward-secret messaging, relay-abuse defences, battery,
+private identification), with the raw cited notes in `research_notes/`.
+
 ## What is deliberately not here yet
 
-- Double-Ratchet forward secrecy for bundles (see `docs/security.md`)
+- PRoPHET tie-breaking between relays and multi-bundle fragmentation (>24 KB payloads)
+- Rotating recipient tags to hide `dst` from relays (see `docs/security.md`)
 - Group chat, voice notes (audio) over DTN, background relaying with the app closed
 - A bundled speech model (whisper.cpp or similar) for phones without on-device recognition
 - Raw Wi-Fi Direct / RFCOMM transports (the `Transport` interface is ready for them)

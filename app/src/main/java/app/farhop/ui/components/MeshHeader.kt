@@ -64,7 +64,10 @@ fun MeshHeader(
                 state.transport == TransportState.ERROR -> Triple("Radio error", m.danger, false)
                 state.transport == TransportState.STARTING -> Triple("Starting…", m.queued, true)
                 state.authenticatedLinks.isNotEmpty() -> Triple("${state.authenticatedLinks.size} linked", m.signal, true)
+                state.anonymousLinks.isNotEmpty() -> Triple("${state.anonymousLinks.size} relaying", m.signal, true)
                 state.discovering > 0 -> Triple("Connecting…", m.queued, true)
+                state.schedule.advertiseOnly -> Triple("Battery saver", m.queued, false)
+                !state.scanning -> Triple("Resting", m.textMuted, true)
                 else -> Triple("Listening", m.signal, true)
             }
             Row(

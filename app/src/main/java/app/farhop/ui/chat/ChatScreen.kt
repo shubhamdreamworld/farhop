@@ -82,6 +82,8 @@ fun ChatScreen(
     val link = state.authenticatedLinks.firstOrNull { it.nodeId == contactId }
     val relaysAvailable = state.authenticatedLinks.any { it.peerRelays && it.nodeId != contactId }
 
+    var protection by remember { mutableStateOf(0) }
+    LaunchedEffect(contactId, link, contact?.kemPub) { protection = container.messages.protectionFor(contactId) }
     LaunchedEffect(contactId) { container.messages.markRead(contactId) }
     LaunchedEffect(messages.size) {
         container.messages.markRead(contactId)
@@ -126,6 +128,23 @@ fun ChatScreen(
         }
         Hairline()
 
+        // Message request bar: someone introduced themselves; nothing from them counts as read until accepted.
+        if (contact != null && !contact!!.accepted && contact?.blocked != true) {
+            Row(
+                Modifier.fillMaxWidth().background(m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Message request", style = MaterialTheme.typography.titleSmall)
+                    Text("${contact?.name} introduced themselves nearby. Accept to chat, or block.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                }
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.setBlocked(contactId, true) } }) { Text("Block", color = m.danger) }
+                androidx.compose.material3.TextButton(onClick = { scope.launch { container.messages.accept(contactId) } }) { Text("Accept", color = m.signal, fontWeight = FontWeight.SemiBold) }
+            }
+            Hairline()
+        }
+
         // Messages
         LazyColumn(
             state = listState,
@@ -142,8 +161,20 @@ fun ChatScreen(
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = m.textFaint, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (contact?.verified == true) "Verified in person · sealed for this contact only"
-                        else "Sealed for this contact only · not yet verified in person",
+                        buildString {
+                            append(if (contact?.verified == true) "Verified in person" else "Not yet verified in person")
+                            append(" · ")
+                            val pq = protection and app.farhop.protocol.BundleMode.PQ != 0
+                            val fs = protection and app.farhop.protocol.BundleMode.RATCHET != 0
+                            append(
+                                when {
+                                    pq && fs -> "post-quantum + forward secret"
+                                    pq -> "post-quantum sealed"
+                                    fs -> "forward secret"
+                                    else -> "sealed for this contact only"
+                                },
+                            )
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = m.textFaint,
                     )

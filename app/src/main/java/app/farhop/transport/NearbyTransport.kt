@@ -33,7 +33,8 @@ import kotlinx.coroutines.launch
  * them as an untrusted byte pipe.
  *
  * Connections are accepted automatically — the Nearby "authentication digits"
- * are not used. Peer identity is proven at the app layer instead.
+ * are not used. Peer identity is proven at the app layer instead. Advertising
+ * stays on while the mesh runs; discovery is toggled by the power policy.
  */
 class NearbyTransport(
     context: Context,
@@ -51,16 +52,26 @@ class NearbyTransport(
     private val _state = MutableStateFlow(TransportState.STOPPED)
     override val state: StateFlow<TransportState> = _state
 
+    private val _discovering = MutableStateFlow(false)
+    override val discovering: StateFlow<Boolean> = _discovering
+
     private var localName: String = ""
+    private var wantDiscovery = true
     private val retryJobs = HashMap<String, Job>()
     private val attempts = HashMap<String, Int>()
+    private val strategy = Strategy.P2P_CLUSTER
 
     override fun start(localName: String) {
         if (_state.value == TransportState.RUNNING || _state.value == TransportState.STARTING) return
         this.localName = localName
         _state.value = TransportState.STARTING
-        val strategy = Strategy.P2P_CLUSTER
+        startAdvertising {
+            _state.value = TransportState.RUNNING
+            if (wantDiscovery) startDiscovery()
+        }
+    }
 
+    private fun startAdvertising(onReady: () -> Unit) {
         client.startAdvertising(
             localName,
             SERVICE_ID,
@@ -68,32 +79,45 @@ class NearbyTransport(
             AdvertisingOptions.Builder().setStrategy(strategy).build(),
         ).addOnSuccessListener {
             MeshLog.d("advertising")
-            startDiscovery(strategy)
+            onReady()
         }.addOnFailureListener { e ->
-            // Already advertising from a previous process is fine; anything else is fatal.
-            if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING) {
-                startDiscovery(strategy)
-            } else {
-                fail("advertise", e)
-            }
+            if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING) onReady() else fail("advertise", e)
         }
     }
 
-    private fun startDiscovery(strategy: Strategy) {
+    private fun startDiscovery() {
+        if (_discovering.value) return
         client.startDiscovery(
             SERVICE_ID,
             discovery,
             DiscoveryOptions.Builder().setStrategy(strategy).build(),
         ).addOnSuccessListener {
             MeshLog.d("discovering")
-            _state.value = TransportState.RUNNING
+            _discovering.value = true
         }.addOnFailureListener { e ->
-            if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) {
-                _state.value = TransportState.RUNNING
-            } else {
-                fail("discover", e)
-            }
+            if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) _discovering.value = true else fail("discover", e)
         }
+    }
+
+    private fun stopDiscovery() {
+        if (!_discovering.value) return
+        client.stopDiscovery()
+        _discovering.value = false
+        // Endpoints that were only "found" are stale once we stop looking.
+        _endpoints.update { m -> m.filterValues { it.state != LinkState.FOUND } }
+    }
+
+    override fun setDiscovery(enabled: Boolean) {
+        wantDiscovery = enabled
+        if (_state.value != TransportState.RUNNING) return
+        if (enabled) startDiscovery() else stopDiscovery()
+    }
+
+    override fun rotateName(localName: String) {
+        if (_state.value != TransportState.RUNNING || localName == this.localName) return
+        this.localName = localName
+        client.stopAdvertising()
+        startAdvertising { }
     }
 
     private fun fail(stage: String, e: Exception) {
@@ -109,6 +133,7 @@ class NearbyTransport(
         client.stopAdvertising()
         client.stopDiscovery()
         client.stopAllEndpoints()
+        _discovering.value = false
         _endpoints.value = emptyMap()
         _state.value = TransportState.STOPPED
     }
@@ -235,7 +260,7 @@ class NearbyTransport(
         (e as? com.google.android.gms.common.api.ApiException)?.statusCode ?: -1
 
     companion object {
-        const val SERVICE_ID = "app.farhop.mesh.v1"
+        const val SERVICE_ID = "app.farhop.mesh.v2"
         private const val MAX_ATTEMPTS = 6
     }
 }

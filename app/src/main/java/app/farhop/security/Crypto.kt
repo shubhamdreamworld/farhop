@@ -4,6 +4,7 @@ import org.bouncycastle.crypto.InvalidCipherTextException
 import org.bouncycastle.crypto.agreement.X25519Agreement
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
+import org.bouncycastle.crypto.macs.HMac
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.params.AEADParameters
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
@@ -13,6 +14,13 @@ import org.bouncycastle.crypto.params.KeyParameter
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMExtractor
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMGenerator
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyGenerationParameters
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyPairGenerator
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMParameters
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMPrivateKeyParameters
+import org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -21,12 +29,14 @@ import java.security.SecureRandom
  * Bouncy Castle lightweight API. Nothing here is a custom algorithm:
  *
  *  - X25519 for key agreement
+ *  - ML-KEM-768 (FIPS 203) for post-quantum key encapsulation, hybrid with X25519
  *  - Ed25519 for signatures
- *  - HKDF-SHA256 for key derivation
+ *  - HKDF-SHA256 / HMAC-SHA256 for key derivation and tags
  *  - ChaCha20-Poly1305 for authenticated encryption
  *
- * Protocol-level composition lives in [app.farhop.protocol.BundleCodec]
- * and [app.farhop.mesh.LinkAuth]; see docs/security.md for the review notes.
+ * Protocol-level composition lives in [app.farhop.protocol.BundleCodec],
+ * [app.farhop.protocol.Presence] and [app.farhop.mesh.LinkAuth]; see
+ * docs/security.md for the review notes.
  */
 object Crypto {
     const val KEY_BYTES = 32
@@ -53,6 +63,46 @@ object Crypto {
         val out = ByteArray(agreement.agreementSize)
         agreement.calculateAgreement(X25519PublicKeyParameters(peerPub, 0), out, 0)
         return out
+    }
+
+    // ---- ML-KEM-768 ---------------------------------------------------------
+
+    /** Hybrid post-quantum KEM. Public key 1184 B, ciphertext 1088 B, shared secret 32 B. */
+    object Kem {
+        const val PUB_BYTES = 1184
+        const val CT_BYTES = 1088
+        private val params: MLKEMParameters = MLKEMParameters.ml_kem_768
+
+        class KeyPair(val priv: ByteArray, val pub: ByteArray)
+        class Encapsulated(val secret: ByteArray, val ciphertext: ByteArray)
+
+        fun generate(): KeyPair {
+            val gen = MLKEMKeyPairGenerator()
+            gen.init(MLKEMKeyGenerationParameters(rng, params))
+            val kp = gen.generateKeyPair()
+            val priv = kp.private as MLKEMPrivateKeyParameters
+            val pub = kp.public as MLKEMPublicKeyParameters
+            return KeyPair(priv.encoded, pub.encoded)
+        }
+
+        fun encapsulate(pub: ByteArray): Encapsulated? {
+            if (pub.size != PUB_BYTES) return null
+            return try {
+                val swe = MLKEMGenerator(rng).generateEncapsulated(MLKEMPublicKeyParameters(params, pub))
+                Encapsulated(swe.secret, swe.encapsulation)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun decapsulate(priv: ByteArray, ciphertext: ByteArray): ByteArray? {
+            if (ciphertext.size != CT_BYTES) return null
+            return try {
+                MLKEMExtractor(MLKEMPrivateKeyParameters(params, priv)).extractSecret(ciphertext)
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     // ---- Ed25519 ------------------------------------------------------------
@@ -83,12 +133,19 @@ object Crypto {
         }
     }
 
-    // ---- HKDF ---------------------------------------------------------------
+    // ---- HKDF / HMAC --------------------------------------------------------
 
     fun hkdf(ikm: ByteArray, salt: ByteArray, info: String, length: Int = KEY_BYTES): ByteArray {
         val gen = HKDFBytesGenerator(SHA256Digest())
         gen.init(HKDFParameters(ikm, salt, info.toByteArray(Charsets.UTF_8)))
         return ByteArray(length).also { gen.generateBytes(it, 0, length) }
+    }
+
+    fun hmac(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = HMac(SHA256Digest())
+        mac.init(KeyParameter(key))
+        mac.update(data, 0, data.size)
+        return ByteArray(mac.macSize).also { mac.doFinal(it, 0) }
     }
 
     // ---- AEAD ---------------------------------------------------------------
@@ -134,5 +191,15 @@ object Crypto {
         for (i in 0 until 4) n[i] = (streamId ushr (24 - 8 * i)).toByte()
         for (i in 0 until 8) n[4 + i] = (counter ushr (56 - 8 * i)).toByte()
         return n
+    }
+
+    /** True when [a] sorts before [b] as unsigned bytes; used to order two peers deterministically. */
+    fun lexLess(a: ByteArray, b: ByteArray): Boolean {
+        for (i in 0 until minOf(a.size, b.size)) {
+            val x = a[i].toInt() and 0xFF
+            val y = b[i].toInt() and 0xFF
+            if (x != y) return x < y
+        }
+        return a.size < b.size
     }
 }

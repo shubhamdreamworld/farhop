@@ -12,8 +12,9 @@ import androidx.room.RoomDatabase
         BundleEntity::class,
         HandoffEntity::class,
         EncounterEntity::class,
+        SessionChainEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class MeshDatabase : RoomDatabase() {
@@ -22,10 +23,12 @@ abstract class MeshDatabase : RoomDatabase() {
     abstract fun bundles(): BundleDao
     abstract fun handoffs(): HandoffDao
     abstract fun encounters(): EncounterDao
+    abstract fun chains(): ChainDao
 
     companion object {
         fun build(context: Context): MeshDatabase =
             Room.databaseBuilder(context.applicationContext, MeshDatabase::class.java, "mesh.db")
+                // Pre-release: schema changes wipe local data rather than migrate.
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

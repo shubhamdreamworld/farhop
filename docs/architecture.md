@@ -7,15 +7,15 @@ knows which radio is in use; nothing below the engine knows what a message is.
 ┌──────────────────────────────────────────────────────────────┐
 │ UI (Compose)          Chats · Chat · Nearby · Talk · Contact · Settings
 ├──────────────────────────────────────────────────────────────┤
-│ MessagesRepository    read side: decrypts bodies, joins conversations
+│ MessagesRepository    read side: decrypts bodies, joins conversations, message requests
 │ PttEngine             AudioRecord → 20 ms frames → engine.sendVoice (or → Transcriber → engine.sendText)
 ├──────────────────────────────────────────────────────────────┤
-│ MeshEngine            links, LinkAuth, bundle store, routing, acks, voice frames
+│ MeshEngine            presence, LinkAuth, SessionChains, bundle store, spray routing, summaries, acks, voice, PowerPolicy
 ├──────────────────────────────────────────────────────────────┤
-│ Transport             start/stop · connect · send(bytes) · events
+│ Transport             start/stop · setDiscovery · rotateName · connect · send(bytes) · events
 │   └ NearbyTransport   Google Nearby Connections, Strategy.P2P_CLUSTER
 ├──────────────────────────────────────────────────────────────┤
-│ Android               Bluetooth · BLE · Wi-Fi · Keystore · Room · AudioRecord/Track · SpeechRecognizer
+│ Android               Bluetooth · BLE · Wi-Fi · Keystore · Room · AudioRecord/Track · SpeechRecognizer · BatteryManager
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -33,36 +33,65 @@ RFCOMM transport can be added for Play-less devices without touching the engine.
 ## Process model
 
 - `AppContainer` (in `MeshApp`) holds the singletons: keystores, identity store,
-  database, transport, engine, PTT engine.
+  database, transport, engine, PTT engine, and the `appForeground` flag.
 - `MeshService` is a foreground service of type `connectedDevice`. It starts the
-  engine, keeps discovery alive when the activity is backgrounded, and posts
-  private notifications for incoming messages. Stopping the mesh stops the service.
+  engine, keeps it alive when the activity is backgrounded, posts private
+  notifications, and feeds the engine battery level / charging / screen state
+  from sticky broadcasts. Stopping the mesh stops the service.
 - The engine consumes transport events sequentially on one coroutine, so link
   state needs only a small mutex; database work is suspend-based via Room.
+
+## Power policy
+
+The research behind this is in `reports/`: on phones the BLE *scan* is the
+only continuously expensive thing a mesh does; advertising is below
+measurement noise and crypto is <0.1 % of the radio budget. So:
+
+| Tier | When | Scan schedule |
+|---|---|---|
+| ACTIVE | charging, app in foreground with screen on, "Reachable" mode, or a 10-min boost | continuous |
+| BALANCED | screen on, app in background | 10 s on / 20 s off |
+| BACKGROUND | screen off | 3 s on / 27 s off, rest ×1.5 per empty cycle up to 2 min |
+| SAVER | battery ≤ 20 % or "Saver" mode | 3 s on / 57 s off, up to 5 min |
+| ULTRA | battery ≤ 10 % | advertise only |
+
+`PowerPolicy` is pure; `MeshEngine.powerLoop` applies it by toggling
+`Transport.setDiscovery`, adds ±10 % jitter, resets the stretch the moment a
+peer is found or a link exists, wakes early when inputs change, and re-rolls the
+advertised name once per 15-minute presence epoch. Advertising never stops, so a
+phone that *is* scanning can still find a resting one.
 
 ## Data
 
 | Table | Holds |
 |---|---|
-| `contacts` | peers we have met: name, both public keys, verified/blocked, stable avatar hue |
+| `contacts` | peers we have met: name, signing/DH keys, KEM key + QR-bound hash, verified/blocked/accepted, how we met, avatar hue |
 | `messages` | one row per text, body encrypted with the storage Keystore key, delivery state |
-| `bundles` | every DTN bundle held (ours or carried), its serialized frame, hops, expiry, origin |
-| `handoffs` | (bundle, peer) pairs already offered, so a bundle is never re-sent to a peer |
+| `bundles` | every DTN bundle held (ours or carried): serialized frame, hops, spray copies, mode, expiry, origin, forward count |
+| `handoffs` | (bundle, peer) pairs already offered, so a bundle is never re-sent to a peer; anonymous links use a per-session token |
 | `encounters` | who we linked with and how much moved, pruned after 7 days |
+| `chains` | per-contact forward-secret key chains: Keystore-wrapped key of the oldest retained period |
 
 ## Flows
 
-**Send text** → `MeshEngine.sendText` seals a bundle for the contact → stores it
-(origin LOCAL) and a `messages` row (QUEUED) → `pushBundles` to every authenticated
-link: direct delivery first, then relay candidates if the peer relays.
+**Link up** → transport `Connected` → PROBE exchange (pairwise presence tags, no
+identity) → one of: sealed HELLO to a recognised contact / clear HELLO between two
+discoverable strangers / RELAY_HELLO for an anonymous relay-only link → AUTH →
+`SessionChains.establish` from the ephemeral root → SUMMARY exchange (Bloom of
+held ids + Bloom of delivered ids) → `pushBundles`. Later `HAVE` frames record
+handoffs and advance message state (SENT or RELAYED).
 
-**Link up** → transport `Connected` → Hello exchange → Auth exchange →
-`authenticated` → contact upsert → `pushBundles`. Later `HAVE` frames from the
-peer record handoffs and advance message state (SENT or RELAYED).
+**Send text** → `MeshEngine.sendText` resolves the recipient's layers (chain
+key if we ever linked, KEM key if we hold it), seals a padded bundle with
+`copies = sprayCopies` → stores it (origin LOCAL) and a `messages` row (QUEUED)
+→ `pushBundles` to every ready link: direct delivery first, then binary spray
+(half the copies) to relaying peers that don't already have it.
 
-**Receive bundle** → structural checks → dedup → if for us: open, store message
-(RECEIVED), send signed ACK bundle back into the mesh → else if relaying is on
-and within quota: store with `hops+1`, offer to other links immediately.
+**Receive bundle** → structural checks → dedup → if for us: resolve chain key,
+open, store message (RECEIVED; a *request* if the sender is not accepted), send
+signed ACK bundle back into the mesh → else if relaying is on and within
+per-source / per-peer / untrusted-pool / global budgets: store with `hops+1`,
+offer to other links immediately.
 
 **Voice** → `PttEngine` reads 20 ms PCM frames, runs them through an `AudioCodec`
 (`OpusCodec` over MediaCodec when the peer advertised `voice-opus` and the encoder
@@ -90,9 +119,12 @@ the Talk screen says so instead of recording. The language comes from
 `Transcriber.support()` asks the recogniser whether that language is installed,
 downloadable or unsupported, which Settings → Voice shows as a pill.
 
-## Routing policy (v1)
+## Routing policy (v2)
 
-Direct delivery first, then epidemic-style hand-off to any relaying peer, bounded
-by `maxHops`, expiry, a global storage quota and a per-peer quota (¼ of global).
-No geographic or probabilistic routing yet: measure delivery success on real
-walks first, then consider spray-and-wait.
+Direct delivery first, then **binary Spray-and-Wait** (default 4 copies, max 8)
+to relaying peers, bounded by `maxHops` (default 7), expiry, Bloom-filtered
+offers, and the budgets above. This is the strategy the literature finds most
+consistent on overhead, energy and latency for sparse human-mobility networks
+(see `reports/`). Not yet implemented from the report: a PRoPHET-style
+encounter-probability tie-breaker when several relays are available, and
+multi-bundle fragmentation for payloads above 24 KB.

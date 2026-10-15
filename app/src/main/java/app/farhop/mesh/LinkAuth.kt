@@ -1,51 +1,52 @@
 package app.farhop.mesh
 
 import app.farhop.identity.LocalIdentity
-import app.farhop.protocol.Hello
+import app.farhop.protocol.HelloBody
 import app.farhop.security.Crypto
 
 /**
- * Mutual proof-of-possession on a fresh link.
+ * Mutual proof-of-possession on a fresh link (wire v2).
  *
- *   A → B : Hello(signPubA, dhPubA, nonceA)
- *   B → A : Hello(signPubB, dhPubB, nonceB)
- *   A → B : Auth( Ed25519_A( "farhop/auth/v1" || nonceB || nonceA || signPubA || signPubB ) )
- *   B → A : Auth( Ed25519_B( "farhop/auth/v1" || nonceA || nonceB || signPubB || signPubA ) )
+ *   A ⇄ B : Probe(nonceA) / Probe(nonceB)                 — presence tags, no identity
+ *   A ⇄ B : Hello(signPub, dhPub, kemPub, ephPub, …)       — clear (open mode) or sealed to the matched contact
+ *   A → B : Auth( Ed25519_A( "farhop/auth/v2" ‖ nonceB ‖ nonceA ‖ signPubA ‖ signPubB ‖ ephPubA ) )
+ *   B → A : Auth( Ed25519_B( "farhop/auth/v2" ‖ nonceA ‖ nonceB ‖ signPubB ‖ signPubA ‖ ephPubB ) )
  *
  * Each side signs the *peer's* nonce first, so a signature can never be
- * replayed onto another link or reflected back. Nothing about the transport
- * (endpoint name, Nearby auth digits) is trusted.
+ * replayed onto another link or reflected back, and signs its own ephemeral
+ * key so the forward-secret root below is bound to the authenticated identity.
  *
- * The voice key for the link is derived from the static X25519 pair plus both
- * nonces, so it is unique per link even between the same two phones.
+ * Link secrets, identical on both sides:
+ *   shared = X25519(ephA, ephB) ‖ X25519(staticA, staticB)
+ *   salt   = nonce_low ‖ nonce_high (ordered by signing key)
+ *   voice  = HKDF(shared, salt, "farhop/voice/v2")   — per-link PTT key
+ *   root   = HKDF(shared, salt, "farhop/root/v2")    — seeds the per-contact forward-secret chain
  */
 object LinkAuth {
-    private val CTX = "farhop/auth/v1".toByteArray()
-    private const val VOICE_INFO = "farhop/voice/v1"
+    private val CTX = "farhop/auth/v2".toByteArray()
 
-    fun sign(me: LocalIdentity, myNonce: ByteArray, peer: Hello): ByteArray =
-        Crypto.sign(me.signPriv, CTX + peer.nonce + myNonce + me.signPub + peer.signPub)
+    fun sign(me: LocalIdentity, myNonce: ByteArray, myEphPub: ByteArray, peerNonce: ByteArray, peerSignPub: ByteArray): ByteArray =
+        Crypto.sign(me.signPriv, CTX + peerNonce + myNonce + me.signPub + peerSignPub + myEphPub)
 
-    fun verify(me: LocalIdentity, myNonce: ByteArray, peer: Hello, sig: ByteArray): Boolean =
-        Crypto.verify(peer.signPub, CTX + myNonce + peer.nonce + peer.signPub + me.signPub, sig)
+    fun verify(me: LocalIdentity, myNonce: ByteArray, peerNonce: ByteArray, peer: HelloBody, sig: ByteArray): Boolean =
+        Crypto.verify(peer.signPub, CTX + myNonce + peerNonce + peer.signPub + me.signPub + peer.ephPub, sig)
 
-    fun voiceKey(me: LocalIdentity, myNonce: ByteArray, peer: Hello): ByteArray {
-        val shared = Crypto.dh(me.dhPriv, peer.dhPub)
-        // Both sides must build the same salt: order the nonces by signing key.
-        val salt = if (lexLess(me.signPub, peer.signPub)) myNonce + peer.nonce else peer.nonce + myNonce
-        return Crypto.hkdf(shared, salt, VOICE_INFO)
+    class Secrets(val voiceKey: ByteArray, val root: ByteArray)
+
+    fun secrets(me: LocalIdentity, myNonce: ByteArray, myEphPriv: ByteArray, peerNonce: ByteArray, peer: HelloBody): Secrets {
+        val shared = Crypto.dh(myEphPriv, peer.ephPub) + Crypto.dh(me.dhPriv, peer.dhPub)
+        val salt = if (Crypto.lexLess(me.signPub, peer.signPub)) myNonce + peerNonce else peerNonce + myNonce
+        return Secrets(
+            voiceKey = Crypto.hkdf(shared, salt, "farhop/voice/v2"),
+            root = Crypto.hkdf(shared, salt, "farhop/root/v2"),
+        )
     }
 
     /** Talk ids from the "lower" key use bit 31 = 0, the other side bit 31 = 1: no nonce collisions. */
-    fun talkIdBase(me: LocalIdentity, peer: Hello): Int =
-        if (lexLess(me.signPub, peer.signPub)) 0 else Int.MIN_VALUE
+    fun talkIdBase(me: LocalIdentity, peerSignPub: ByteArray): Int =
+        if (Crypto.lexLess(me.signPub, peerSignPub)) 0 else Int.MIN_VALUE
 
-    private fun lexLess(a: ByteArray, b: ByteArray): Boolean {
-        for (i in a.indices) {
-            val x = a[i].toInt() and 0xFF
-            val y = b[i].toInt() and 0xFF
-            if (x != y) return x < y
-        }
-        return false
-    }
+    /** Stream id for the sealed Hello: 1 for the lower signing key, 2 for the other, so the two directions never share a nonce. */
+    fun helloStream(senderSignPub: ByteArray, receiverSignPub: ByteArray): Int =
+        if (Crypto.lexLess(senderSignPub, receiverSignPub)) 1 else 2
 }

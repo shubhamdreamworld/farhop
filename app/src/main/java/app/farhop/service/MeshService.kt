@@ -3,11 +3,15 @@ package app.farhop.service
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -23,13 +27,32 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the mesh alive as a foreground service (type connectedDevice) so
- * Android does not kill discovery while the user is in another app. Voice is
+ * Android does not kill discovery while the user is in another app, and feeds
+ * the engine's power policy with battery, charging and screen state. Voice is
  * only captured while the activity is visible, so the microphone type is added
  * to the manifest but not promoted here.
  */
 class MeshService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var receiverRegistered = false
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val engine = MeshApp.container(context).engine
+            when (intent.action) {
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                    val pct = if (level >= 0 && scale > 0) level * 100 / scale else 100
+                    engine.updatePower { it.copy(batteryPercent = pct, charging = plugged != 0) }
+                }
+                Intent.ACTION_SCREEN_ON -> engine.updatePower { it.copy(screenOn = true) }
+                Intent.ACTION_SCREEN_OFF -> engine.updatePower { it.copy(screenOn = false) }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -40,15 +63,37 @@ class MeshService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_BOOST -> {
+                MeshApp.container(this).engine.boost()
+                return START_STICKY
+            }
         }
         val container = MeshApp.container(this)
         startForegroundCompat(buildServiceNotification())
+        registerPowerInputs(container)
         container.engine.start()
         scope.launch { container.engine.incoming.collect { notifyIncoming(it) } }
+        scope.launch { container.appForeground.collect { fg -> container.engine.updatePower { it.copy(foreground = fg) } } }
         return START_STICKY
     }
 
+    private fun registerPowerInputs(container: app.farhop.AppContainer) {
+        if (receiverRegistered) return
+        receiverRegistered = true
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        // ACTION_BATTERY_CHANGED is sticky, so registering delivers the current level at once.
+        ContextCompat.registerReceiver(this, powerReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        container.engine.updatePower { it.copy(screenOn = pm.isInteractive) }
+    }
+
     override fun onDestroy() {
+        if (receiverRegistered) runCatching { unregisterReceiver(powerReceiver) }
+        receiverRegistered = false
         scope.cancel()
         super.onDestroy()
     }
@@ -88,12 +133,18 @@ class MeshService : Service() {
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_CONTACT_ID, m.contactId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val title = when {
+            !m.accepted -> "New message request"
+            settings.privateNotifications -> getString(R.string.notification_new_message)
+            else -> m.contactName
+        }
         val n = NotificationCompat.Builder(this, MeshApp.CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(if (settings.privateNotifications) getString(R.string.notification_new_message) else m.contactName)
-            .setContentText(if (settings.privateNotifications) "Open Farhop to read it" else "New encrypted message")
+            .setContentTitle(title)
+            .setContentText(if (settings.privateNotifications || !m.accepted) "Open Farhop to read it" else "New encrypted message")
             .setContentIntent(open)
             .setAutoCancel(true)
+            .setSilent(!m.accepted)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
@@ -105,6 +156,7 @@ class MeshService : Service() {
     companion object {
         private const val NOTIF_ID = 1001
         const val ACTION_STOP = "app.farhop.STOP"
+        const val ACTION_BOOST = "app.farhop.BOOST"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java))
@@ -112,6 +164,10 @@ class MeshService : Service() {
 
         fun stop(context: Context) {
             context.startService(Intent(context, MeshService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun boost(context: Context) {
+            context.startService(Intent(context, MeshService::class.java).setAction(ACTION_BOOST))
         }
     }
 }

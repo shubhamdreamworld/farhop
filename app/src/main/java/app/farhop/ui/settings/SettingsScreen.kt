@@ -1,6 +1,9 @@
 package app.farhop.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -94,9 +97,42 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
                                 KeystoreWrap.Level.UNKNOWN -> "Keystore level unknown" to m.textMuted
                             }
                             Pill(label, color)
-                            Pill("Ed25519 · X25519", m.textMuted)
+                            Pill("Ed25519 · X25519 · ML-KEM-768", m.textMuted)
                         }
                     }
+                }
+            }
+
+            SectionLabel("Battery", Modifier.padding(top = 12.dp))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column {
+                    Text("Scanning policy", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Scanning is what costs battery; advertising is nearly free. Auto scans continuously only while you're looking or charging, then in short bursts that stretch out when nobody is around.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = m.textMuted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModeChip("Auto", s.powerMode == app.farhop.data.PowerMode.AUTO) { vm.setPowerMode(app.farhop.data.PowerMode.AUTO) }
+                        ModeChip("Reachable", s.powerMode == app.farhop.data.PowerMode.REACHABLE) { vm.setPowerMode(app.farhop.data.PowerMode.REACHABLE) }
+                        ModeChip("Saver", s.powerMode == app.farhop.data.PowerMode.SAVER) { vm.setPowerMode(app.farhop.data.PowerMode.SAVER) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        buildString {
+                            append("Now: ${state.powerTier.name.lowercase()} · ")
+                            append(
+                                when {
+                                    state.schedule.advertiseOnly -> "advertising only"
+                                    state.schedule.continuous -> "scanning continuously"
+                                    else -> "${state.schedule.onMs / 1000}s scan / ${state.schedule.offMs / 1000}s rest"
+                                },
+                            )
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = m.signal,
+                    )
                 }
             }
 
@@ -105,7 +141,7 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
                 Column {
                     ToggleRow("Carry messages for others", "Store and forward encrypted bundles you cannot read. Costs a little battery and storage.", s.relayEnabled) { vm.setRelay(it) }
                     Hairline()
-                    ToggleRow("Keep mesh running", "Stay discoverable after you leave the app (a quiet notification is shown).", s.meshAutoStart) { vm.setAutoStart(it) }
+                    ToggleRow("Keep mesh running", "Stay reachable after you leave the app (a quiet notification is shown).", s.meshAutoStart) { vm.setAutoStart(it) }
                 }
             }
 
@@ -117,6 +153,13 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
                     SliderRow("Max relay hops", if (s.maxHops == 0) "direct only" else "${s.maxHops}", s.maxHops.toFloat(), 0f..16f, 15) { vm.setMaxHops(it.toInt()) }
                     Spacer(Modifier.height(10.dp))
                     SliderRow("Relay storage", "${s.storageQuotaMb} MB · ${formatBytes(state.heldBytes)} used", s.storageQuotaMb.toFloat(), 8f..512f, 0) { vm.setQuotaMb(it.toInt()) }
+                    Spacer(Modifier.height(10.dp))
+                    SliderRow("Spray copies", if (s.sprayCopies == 1) "direct only" else "${s.sprayCopies} copies", s.sprayCopies.toFloat(), 1f..8f, 6) { vm.setSprayCopies(it.toInt()) }
+                    Text(
+                        "Binary spray-and-wait: each relay gets half of the remaining copies, so a message fans out to a few carriers instead of flooding every phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = m.textMuted,
+                    )
                 }
             }
 
@@ -126,6 +169,8 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
             SectionLabel("Privacy", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 Column {
+                    ToggleRow("Discoverable to new people", "Let phones that are not contacts introduce themselves (you get a message request). Off: strangers only see random presence tags.", s.discoverable) { vm.setDiscoverable(it) }
+                    Hairline()
                     ToggleRow("Private notifications", "Show \"New message\" without the sender's name.", s.privateNotifications) { vm.setPrivateNotifications(it) }
                     Hairline()
                     ToggleRow("Block screenshots", "Marks Farhop's screens as secure. Not a guarantee against a compromised phone.", s.blockScreenshots) { vm.setBlockScreenshots(it) }
@@ -293,6 +338,21 @@ private val COMMON_LANGUAGES = listOf(
     "en-US", "en-IN", "en-GB", "hi-IN", "bn-IN", "ta-IN", "te-IN", "mr-IN",
     "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ru-RU", "ja-JP", "ko-KR", "zh-CN", "id-ID", "ar",
 )
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val m = MaterialTheme.farhop
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (selected) m.onSignal else m.textMuted,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) m.signal else m.surface3)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
 
 @Composable
 private fun ToggleRow(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {

@@ -38,6 +38,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        MeshApp.container(this).appForeground.value = true
+    }
+
+    override fun onStop() {
+        MeshApp.container(this).appForeground.value = false
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

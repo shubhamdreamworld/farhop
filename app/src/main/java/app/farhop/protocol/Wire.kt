@@ -9,15 +9,17 @@ import kotlinx.serialization.cbor.ByteString
 import kotlinx.serialization.cbor.Cbor
 
 /**
- * Wire format: every datagram on a link is one CBOR-encoded [Frame]. Field
+ * Wire format v2: every datagram on a link is one CBOR-encoded [Frame]. Field
  * names are short because CBOR encodes them as text keys.
  *
- * Link-level frames (HELLO, AUTH, HAVE, VOICE) are only meaningful between the
- * two phones on a link. BUNDLE carries an end-to-end encrypted DTN bundle that
- * relays store and forward without being able to read it. See docs/protocol.md.
+ * Link setup:  PROBE ⇄ PROBE, then either HELLO(+AUTH) between contacts or
+ *              strangers who opted in, or RELAY_HELLO for an anonymous link that
+ *              only moves bundles. Then SUMMARY ⇄ SUMMARY and BUNDLE/HAVE.
+ * BUNDLE carries an end-to-end encrypted DTN bundle that relays store and
+ * forward without being able to read it. See docs/protocol.md.
  */
 object Wire {
-    const val VERSION = 1
+    const val VERSION = 2
 
     /** Hard upper bound on anything we try to parse: Nearby BYTES payloads cap near 32 KiB. */
     const val MAX_FRAME_BYTES = 32 * 1024
@@ -46,6 +48,13 @@ object Wire {
         null
     }
 
+    fun encodeHello(h: HelloBody): ByteArray = cbor.encodeToByteArray(HelloBody.serializer(), h)
+    fun decodeHello(bytes: ByteArray): HelloBody? = try {
+        cbor.decodeFromByteArray(HelloBody.serializer(), bytes)
+    } catch (_: Exception) {
+        null
+    }
+
     fun encodeContactCard(c: ContactCard): ByteArray = cbor.encodeToByteArray(ContactCard.serializer(), c)
     fun decodeContactCard(bytes: ByteArray): ContactCard? = try {
         cbor.decodeFromByteArray(ContactCard.serializer(), bytes)
@@ -55,18 +64,31 @@ object Wire {
 }
 
 object FrameType {
-    const val HELLO = 1
-    const val AUTH = 2
-    const val BUNDLE = 3
-    const val HAVE = 4
-    const val VOICE = 5
-    const val PING = 6
+    const val PROBE = 1
+    const val HELLO = 2
+    const val AUTH = 3
+    const val RELAY_HELLO = 4
+    const val SUMMARY = 5
+    const val BUNDLE = 6
+    const val HAVE = 7
+    const val VOICE = 8
+    const val PING = 9
 }
 
 object BundleKind {
     const val TEXT = 1
     const val ACK = 2
     const val VOICE_NOTE = 3
+}
+
+/** Bit flags in [BundleHeader.mode] saying which secrets went into the bundle key. */
+object BundleMode {
+    /** X25519 ephemeral-static + static-static (always present). */
+    const val STATIC = 1
+    /** A per-contact, per-period chain key established on a direct link (forward secrecy). */
+    const val RATCHET = 2
+    /** An ML-KEM-768 encapsulation to the recipient's KEM key (post-quantum). */
+    const val PQ = 4
 }
 
 /**
@@ -86,29 +108,80 @@ object VoiceText {
 class Frame(
     val v: Int = Wire.VERSION,
     val t: Int,
-    val hello: Hello? = null,
+    val probe: Probe? = null,
+    /** Clear identity Hello (both sides opted in to meeting strangers). */
+    val hello: HelloBody? = null,
+    /** Identity Hello sealed under the pair key of the contact the PROBE matched. */
+    @ByteString val helloEnc: ByteArray? = null,
     val auth: Auth? = null,
+    val relayHello: RelayHello? = null,
+    val summary: Summary? = null,
     val bundle: Bundle? = null,
     /** HAVE: id of a bundle the peer now holds (so we stop offering it). */
     @ByteString val have: ByteArray? = null,
     val voice: VoiceFrame? = null,
 )
 
-/** First frame on a link. Carries public keys plus a fresh challenge nonce. */
+/**
+ * First frame on a link: reveals nothing about who we are. [tags] are pairwise
+ * presence tags (see [Presence]); [nonce] binds the rest of the handshake.
+ */
 @Serializable
-class Hello(
+class Probe(
+    val epoch: Long,
+    @ByteString val nonce: ByteArray,
+    /** Concatenated 8-byte tags (see [Presence]); one byte string keeps CBOR compact. */
+    @ByteString val tags: ByteArray,
+    /** Willing to introduce ourselves to phones that are not yet contacts. */
+    val open: Boolean,
+    /** Willing to carry bundles for others on this link. */
+    val relay: Boolean,
+) {
+    fun tagList(): List<ByteArray> = (0 until tags.size / Presence.TAG_BYTES).map { i ->
+        tags.copyOfRange(i * Presence.TAG_BYTES, (i + 1) * Presence.TAG_BYTES)
+    }
+
+    companion object {
+        fun joinTags(tags: List<ByteArray>): ByteArray {
+            val out = ByteArray(tags.size * Presence.TAG_BYTES)
+            tags.forEachIndexed { i, t -> System.arraycopy(t, 0, out, i * Presence.TAG_BYTES, Presence.TAG_BYTES) }
+            return out
+        }
+    }
+}
+
+/** Identity material for a link. Sent clear to strangers (if open) or sealed to a matched contact. */
+@Serializable
+class HelloBody(
     @ByteString val signPub: ByteArray,
     @ByteString val dhPub: ByteArray,
+    @ByteString val kemPub: ByteArray,
+    /** Fresh X25519 key for this link: the root of the forward-secret chain. */
+    @ByteString val ephPub: ByteArray,
     val name: String,
-    @ByteString val nonce: ByteArray,
-    /** Whether this phone is willing to carry bundles for others. */
     val relay: Boolean,
     val caps: List<String> = emptyList(),
 )
 
-/** Proof of possession of the signing key: Ed25519 over the two nonces + both keys. */
+/** Proof of possession of the signing key: Ed25519 over both probe nonces and both signing keys. */
 @Serializable
 class Auth(@ByteString val sig: ByteArray)
+
+/** An anonymous relay-only link: no identities, bundles only. */
+@Serializable
+class RelayHello(@ByteString val session: ByteArray)
+
+@Serializable
+class BloomWire(@ByteString val bits: ByteArray, val k: Int)
+
+/** "What I hold" and "what I know was delivered", as Bloom filters. */
+@Serializable
+class Summary(
+    val have: BloomWire,
+    val delivered: BloomWire,
+    /** Number of bundles held, so the peer can size its offers. */
+    val held: Int,
+)
 
 /**
  * Immutable, signed part of a bundle. Relays may read it to route and expire;
@@ -124,6 +197,13 @@ class BundleHeader(
     val expires: Long,
     val kind: Int,
     val maxHops: Int,
+    /** [BundleMode] flags. */
+    val mode: Int,
+    /** Chain id + period when [BundleMode.RATCHET] is set. */
+    @ByteString val chain: ByteArray? = null,
+    val period: Long = 0,
+    /** ML-KEM ciphertext when [BundleMode.PQ] is set. */
+    @ByteString val kem: ByteArray? = null,
 )
 
 @Serializable
@@ -131,6 +211,8 @@ class Bundle(
     val h: BundleHeader,
     /** Mutable: incremented by each relay. Not covered by the signature. */
     val hops: Int,
+    /** Mutable: remaining spray copies (binary Spray-and-Wait). Not covered by the signature. */
+    val copies: Int,
     @ByteString val eph: ByteArray,
     @ByteString val ct: ByteArray,
     @ByteString val sig: ByteArray,
@@ -144,6 +226,8 @@ class Payload(
     val text: String? = null,
     @ByteString val ackOf: ByteArray? = null,
     @ByteString val audio: ByteArray? = null,
+    /** Random filler so ciphertext sizes fall into fixed buckets. Ignored on read. */
+    @ByteString val pad: ByteArray? = null,
 )
 
 /** One push-to-talk audio frame, encrypted with the link's voice key. */
@@ -164,16 +248,21 @@ object VoiceCodec {
     /** Opus, 16 kHz mono input, 20 ms packets (RFC 6716). Used only when the peer advertised [CAP_OPUS]. */
     const val OPUS_16K = 2
 
-    /** [Hello.caps] entries announcing which codecs this phone can play. */
+    /** [HelloBody.caps] entries announcing which codecs this phone can play. */
     const val CAP_PCM16 = "voice-pcm16"
     const val CAP_OPUS = "voice-opus"
 }
 
-/** What a QR code carries so two people can verify each other in person. */
+/**
+ * What a QR code carries so two people can verify each other in person. The
+ * ML-KEM key is too large for a scannable code, so only its hash is bound here
+ * and the key itself arrives in the first Hello.
+ */
 @Serializable
 class ContactCard(
-    val v: Int = 1,
+    val v: Int = 2,
     val name: String,
     @ByteString val signPub: ByteArray,
     @ByteString val dhPub: ByteArray,
+    @ByteString val kemHash: ByteArray? = null,
 )

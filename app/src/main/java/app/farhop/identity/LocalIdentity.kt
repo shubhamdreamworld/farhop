@@ -4,10 +4,12 @@ import app.farhop.security.Crypto
 import app.farhop.util.toHex
 
 /**
- * The phone's own identity: an Ed25519 signing key and an X25519 agreement key.
+ * The phone's own identity: an Ed25519 signing key, an X25519 agreement key
+ * and an ML-KEM-768 encapsulation key for hybrid post-quantum sealing.
  * The node id is the first 16 bytes of SHA-256(signing public key) and is what
- * appears in bundle headers; the full public keys travel inside Hello frames,
- * QR codes and encrypted payloads.
+ * appears in bundle headers; the public keys travel inside Hello frames and
+ * encrypted payloads, and the QR card carries the two small ones plus a hash
+ * of the KEM key.
  */
 class LocalIdentity(
     val name: String,
@@ -15,13 +17,16 @@ class LocalIdentity(
     val signPub: ByteArray,
     val dhPriv: ByteArray,
     val dhPub: ByteArray,
+    val kemPriv: ByteArray,
+    val kemPub: ByteArray,
     val createdAt: Long,
 ) {
     val nodeId: ByteArray = NodeId.of(signPub)
     val nodeIdHex: String = nodeId.toHex()
     val fingerprint: String = NodeId.fingerprint(signPub)
+    val kemHash: ByteArray = Crypto.sha256(kemPub)
 
-    fun public(): PublicIdentity = PublicIdentity(name, signPub, dhPub)
+    fun public(): PublicIdentity = PublicIdentity(name, signPub, dhPub, kemPub)
 }
 
 /** What other phones know about us (and what we know about them). */
@@ -29,6 +34,7 @@ class PublicIdentity(
     val name: String,
     val signPub: ByteArray,
     val dhPub: ByteArray,
+    val kemPub: ByteArray?,
 ) {
     val nodeId: ByteArray get() = NodeId.of(signPub)
     val nodeIdHex: String get() = nodeId.toHex()
