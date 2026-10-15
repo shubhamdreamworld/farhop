@@ -128,7 +128,7 @@ fun WalkieScreen(container: AppContainer, state: MeshUiState, onClose: () -> Uni
             }
         }
     }
-    LaunchedEffect(notice) { if (notice != null) { delay(1_800); notice = null } }
+    LaunchedEffect(notice) { if (notice != null) { delay(2_500); notice = null } }
 
     var picking by remember { mutableStateOf(false) }
 
@@ -247,12 +247,13 @@ fun WalkieScreen(container: AppContainer, state: MeshUiState, onClose: () -> Uni
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             ) {
+                // Tablets have no earpiece: then there is nothing to switch, so the chip is not shown at all.
                 val earpieceOk = remember { walkie.hasEarpiece() }
-                BigChip(
+                if (earpieceOk) BigChip(
                     label = if (s.output == AudioOutput.EARPIECE) "Earpiece" else "Speaker",
                     icon = if (s.output == AudioOutput.EARPIECE) Icons.Rounded.Hearing else Icons.Rounded.VolumeUp,
                     active = s.output == AudioOutput.EARPIECE,
-                    enabled = earpieceOk,
+                    enabled = true,
                     modifier = Modifier.weight(1f),
                 ) { scope.launch { walkie.setOutput(if (s.output == AudioOutput.EARPIECE) AudioOutput.SPEAKER else AudioOutput.EARPIECE) } }
                 BigChip(label = "Loud", icon = Icons.Rounded.Campaign, active = s.loud, enabled = s.output == AudioOutput.SPEAKER, modifier = Modifier.weight(1f)) {

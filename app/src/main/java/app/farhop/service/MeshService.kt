@@ -93,12 +93,12 @@ class MeshService : Service() {
         scope.launch {
             // Walkie mode: keep the notification's Talk/Stop button current and hold the microphone type while allowed.
             combine(container.walkie.state, container.ptt.state.map { it.mode }, container.appForeground) { w, mode, fg -> Triple(w, mode, fg) }
-                .map { (w, mode, fg) -> WalkieFace(w.enabled, w.channelName, mode == app.farhop.audio.PttEngine.Mode.TALKING, fg) }
+                .map { (w, mode, fg) -> WalkieFace(w.enabled, w.channelName, mode == app.farhop.audio.PttEngine.Mode.TALKING, fg && micPermitted()) }
                 .distinctUntilChanged()
                 .collect { face ->
                     if (face.enabled && face.foreground && !container.micServiceReady.value) {
-                        startForegroundCompat(buildServiceNotification(face), withMic = true)
-                        container.micServiceReady.value = true
+                        // Needs RECORD_AUDIO already granted and the app in front (Android 14+ rules); otherwise try again next time.
+                        container.micServiceReady.value = startForegroundCompat(buildServiceNotification(face), withMic = true)
                     } else if (!face.enabled && container.micServiceReady.value) {
                         startForegroundCompat(buildServiceNotification(face), withMic = false)
                         container.micServiceReady.value = false
@@ -135,19 +135,27 @@ class MeshService : Service() {
     /** What the persistent notification shows for Walkie mode. */
     private data class WalkieFace(val enabled: Boolean, val channel: String, val transmitting: Boolean, val foreground: Boolean)
 
-    private fun startForegroundCompat(n: Notification, withMic: Boolean = false) {
+    private fun micPermitted(): Boolean =
+        ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Returns true when the service now holds the microphone type (false when it had to fall back). */
+    private fun startForegroundCompat(n: Notification, withMic: Boolean = false): Boolean {
         if (Build.VERSION.SDK_INT >= 29) {
             var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             if (withMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             try {
                 startForeground(NOTIF_ID, n, type)
+                return withMic
             } catch (e: Exception) {
-                // Android 14+ refuses the microphone type from the background; fall back to the plain service.
+                // Android 14+ refuses the microphone type from the background or without RECORD_AUDIO; plain service instead.
                 if (!withMic) throw e
+                app.farhop.util.MeshLog.w("microphone foreground type refused", e)
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                return false
             }
         } else {
             startForeground(NOTIF_ID, n)
+            return withMic
         }
     }
 

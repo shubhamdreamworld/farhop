@@ -75,13 +75,13 @@ fun HelpScreen(onBack: () -> Unit) {
                 "Add friend → Create a group: pick friends, they get an invite to join, and every group message is sealed separately for each member. Tap your name on the Chats screen to set a status (Available, Busy, your own words) that friends see nearby and through the mesh.")
             Step(5, Icons.Rounded.Mic, "Talk",
                 "When a friend is linked (green dot), go to Talk, hold the big button and speak, let go to listen. If they're out of range, Farhop turns what you said into a text message instead.")
-            Step(5, Icons.Rounded.Radio, "Walkie mode",
+            Step(6, Icons.Rounded.Radio, "Walkie mode",
                 "Settings → Voice → Walkie mode turns the phone into a walkie-talkie: hold the volume-down key to talk, even with the screen off or from a headset button. Tap the key once to keep talking, tap again to stop. " +
                     "Talk → Open walkie shows the big button, the channel name (tap it to pick a friend or a group — a group reaches everyone in range at once), battery, link bars, Replay for the last 20 seconds you heard, and Speaker / Earpiece / Loud for noisy places. " +
                     "Hands-free? Turn on Voice-activated (VOX) in the same settings and it transmits whenever you speak while the Walkie screen is open.")
-            Step(6, Icons.Rounded.BatteryChargingFull, "Battery",
+            Step(7, Icons.Rounded.BatteryChargingFull, "Battery",
                 "Leave Battery on Auto. Farhop listens continuously only while you're using it or charging, and in short bursts the rest of the time. Waiting for someone? Tap Scan continuously for 10 min on the Nearby screen.")
-            Step(7, Icons.Rounded.Lock, "Privacy",
+            Step(8, Icons.Rounded.Lock, "Privacy",
                 "You are invisible to strangers unless you turn on Discoverable. Messages are locked so that only your friend can open them — phones that carry them along can't read them, and neither could anyone who records the radio.")
 
             SectionLabel("If it isn't working", Modifier.padding(top = 10.dp))
