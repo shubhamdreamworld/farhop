@@ -81,6 +81,55 @@ data class MessageEntity(
     val groupId: String? = null,
     /** Group messages: how many members have acknowledged. */
     val deliveredCount: Int = 0,
+    /** Set for photo / video messages; the body is then a short label. */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val mediaId: String? = null,
+)
+
+object MediaState {
+    /** Slices still arriving (or, for outgoing, not applicable). */
+    const val PENDING = 0
+    /** Reassembled, hash checked, stored encrypted. */
+    const val COMPLETE = 1
+}
+
+/**
+ * One photo or short video, sent or received. The bytes live encrypted in
+ * the media directory under [id]; the row holds what the chat needs to draw
+ * the bubble and track arrival.
+ */
+@Entity(tableName = "media", indices = [Index("messageId"), Index("contactId")])
+data class MediaEntity(
+    @PrimaryKey val id: String,
+    val messageId: String,
+    val contactId: String,
+    val outgoing: Boolean,
+    val mime: String,
+    val width: Int,
+    val height: Int,
+    val durationMs: Int,
+    val totalBytes: Int,
+    val chunkBytes: Int,
+    val chunks: Int,
+    val sha256: ByteArray,
+    /** Thumbnail, encrypted at rest with the vault field key. */
+    val thumbEnc: ByteArray?,
+    /** Videos: slices only cross a direct link to the recipient. */
+    val direct: Boolean,
+    val state: Int,
+    val received: Int = 0,
+    val createdAt: Long,
+    /** Outgoing: the bundle ids of the META and every slice, so "delete for everyone" can stop them travelling. */
+    val bundleIds: String = "",
+)
+
+/** A slice waiting for the rest of its file. Removed once the file is assembled. */
+@Entity(tableName = "media_chunks", primaryKeys = ["mediaId", "idx"], indices = [Index("contactId")])
+data class MediaChunkEntity(
+    val mediaId: String,
+    val idx: Int,
+    val contactId: String,
+    val data: ByteArray,
+    val receivedAt: Long,
 )
 
 object BundleState {

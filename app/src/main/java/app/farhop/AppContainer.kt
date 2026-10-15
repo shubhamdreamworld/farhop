@@ -7,6 +7,7 @@ import app.farhop.data.MessagesRepository
 import app.farhop.data.SettingsRepository
 import app.farhop.data.db.MeshDatabase
 import app.farhop.identity.IdentityStore
+import app.farhop.media.MediaFiles
 import app.farhop.mesh.MeshEngine
 import app.farhop.security.KeystoreWrap
 import app.farhop.security.Vault
@@ -41,7 +42,8 @@ class AppContainer(context: Context) {
     val transport by lazy { NearbyTransport(app, scope) }
     /** Watches radios, permissions and Nearby failures; restarts the radio by itself where it can. */
     val doctor by lazy { NetworkDoctor(app, scope, transport, wantsBackground = { settings.current().meshAutoStart }) }
-    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, localCaps = PttEngine.localCaps()) }
+    val mediaFiles by lazy { MediaFiles(app, vault) }
+    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps()) }
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
     val messages by lazy { MessagesRepository(db, vault, engine) }

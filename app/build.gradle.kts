@@ -87,6 +87,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.service)
     implementation(libs.androidx.activity.compose)
+    // Latest emoji font bundled, so every emoji renders the same on every phone, offline.
+    implementation(libs.androidx.emoji2.bundled)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

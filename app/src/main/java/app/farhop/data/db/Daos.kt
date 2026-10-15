@@ -179,12 +179,67 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE groupId = :groupId")
     suspend fun deleteGroupMessages(groupId: String)
+
+    @Query("DELETE FROM messages WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+@Dao
+interface MediaDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(m: MediaEntity)
+
+    @Query("SELECT * FROM media WHERE id = :id")
+    suspend fun get(id: String): MediaEntity?
+
+    @Query("SELECT * FROM media WHERE messageId = :messageId")
+    suspend fun forMessage(messageId: String): MediaEntity?
+
+    @Query("SELECT * FROM media WHERE contactId = :contactId")
+    fun observeForContact(contactId: String): Flow<List<MediaEntity>>
+
+    @Query("SELECT id FROM media WHERE contactId = :contactId")
+    suspend fun idsForContact(contactId: String): List<String>
+
+    @Query("UPDATE media SET state = :state WHERE id = :id")
+    suspend fun setState(id: String, state: Int)
+
+    @Query("UPDATE media SET received = (SELECT COUNT(*) FROM media_chunks c WHERE c.mediaId = :id) WHERE id = :id")
+    suspend fun refreshReceived(id: String)
+
+    @Query("DELETE FROM media WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT id FROM media WHERE state = 0 AND outgoing = 0 AND createdAt < :olderThan")
+    suspend fun stalePending(olderThan: Long): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertChunk(c: MediaChunkEntity): Long
+
+    @Query("SELECT COUNT(*) FROM media_chunks WHERE mediaId = :mediaId")
+    suspend fun chunkCount(mediaId: String): Int
+
+    @Query("SELECT * FROM media_chunks WHERE mediaId = :mediaId ORDER BY idx ASC")
+    suspend fun chunks(mediaId: String): List<MediaChunkEntity>
+
+    @Query("DELETE FROM media_chunks WHERE mediaId = :mediaId")
+    suspend fun deleteChunks(mediaId: String)
+
+    /** Slices from [contactId] whose META has not arrived yet; capped so a friend's phone cannot fill ours by accident. */
+    @Query("SELECT COUNT(*) FROM media_chunks c WHERE c.contactId = :contactId AND NOT EXISTS (SELECT 1 FROM media m WHERE m.id = c.mediaId)")
+    suspend fun orphanCountFrom(contactId: String): Int
+
+    @Query("DELETE FROM media_chunks WHERE receivedAt < :olderThan AND NOT EXISTS (SELECT 1 FROM media m WHERE m.id = media_chunks.mediaId)")
+    suspend fun purgeOrphans(olderThan: Long): Int
 }
 
 @Dao
 interface BundleDao {
     @Query("SELECT EXISTS(SELECT 1 FROM bundles WHERE id = :id)")
     suspend fun exists(id: String): Boolean
+
+    @Query("DELETE FROM bundles WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(bundle: BundleEntity): Long

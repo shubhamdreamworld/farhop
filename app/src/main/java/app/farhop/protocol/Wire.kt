@@ -40,6 +40,14 @@ object Wire {
         }
     }
 
+    /** Cuts at a code-point boundary so an emoji is never split in half. */
+    fun clip(text: String, max: Int = MAX_TEXT_CHARS): String {
+        if (text.length <= max) return text
+        var end = max
+        if (Character.isHighSurrogate(text[end - 1])) end--
+        return text.substring(0, end)
+    }
+
     fun encodeHeader(h: BundleHeader): ByteArray = cbor.encodeToByteArray(BundleHeader.serializer(), h)
     fun encodePayload(p: Payload): ByteArray = cbor.encodeToByteArray(Payload.serializer(), p)
     fun decodePayload(bytes: ByteArray): Payload? = try {
@@ -91,6 +99,12 @@ object BundleKind {
     const val GROUP_TEXT = 8
     /** The sender left the group. */
     const val GROUP_LEAVE = 9
+    /** A photo or short video: its description and thumbnail (see [MediaMeta]); the bytes follow as [MEDIA_CHUNK]s. */
+    const val MEDIA_META = 10
+    /** One slice of a media file. */
+    const val MEDIA_CHUNK = 11
+    /** "Remove this message on your side too"; `ackOf` names the message. Either party may send it. */
+    const val DELETE = 12
 }
 
 /** One group member as carried inside an invite. KEM keys travel in Hellos, so only their hash is here. */
@@ -268,7 +282,74 @@ data class Payload(
     @ByteString val groupId: ByteArray? = null,
     /** GROUP_INVITE: the group and its members. */
     val group: GroupCard? = null,
+    /** MEDIA_META: what is coming. */
+    val media: MediaMeta? = null,
+    /** MEDIA_CHUNK: one slice. */
+    val chunk: MediaChunk? = null,
 )
+
+/**
+ * Describes a photo or short video before its bytes arrive. Photos are small
+ * (at most [Media.MAX_IMAGE_BYTES]) and travel through the mesh like text;
+ * videos are larger and only ever cross a direct link ([direct]), so no other
+ * phone carries them. The receiver reassembles [chunks] slices of
+ * [chunkBytes] and checks [sha256] before showing anything.
+ */
+@Serializable
+class MediaMeta(
+    @ByteString val id: ByteArray,
+    val mime: String,
+    val width: Int,
+    val height: Int,
+    val durationMs: Int,
+    val totalBytes: Int,
+    val chunkBytes: Int,
+    val chunks: Int,
+    @ByteString val sha256: ByteArray,
+    /** Tiny WebP preview shown while the rest arrives. */
+    @ByteString val thumb: ByteArray? = null,
+    val caption: String? = null,
+    val direct: Boolean = false,
+)
+
+@Serializable
+class MediaChunk(
+    @ByteString val id: ByteArray,
+    val index: Int,
+    @ByteString val data: ByteArray,
+)
+
+/** Size rules for media, shared by sender, receiver and the UI. */
+object Media {
+    /** Slice size chosen so one chunk payload fits the 16 KiB padding bucket. */
+    const val CHUNK_BYTES = 15 * 1024
+    /** Photos are shrunk until they fit; this is 8 chunks through the mesh. */
+    const val MAX_IMAGE_BYTES = 120 * 1024
+    const val MAX_VIDEO_BYTES = 2_500_000
+    const val MAX_VIDEO_MS = 15_000
+    const val MAX_THUMB_BYTES = 8 * 1024
+    const val MAX_CHUNKS = (MAX_VIDEO_BYTES + CHUNK_BYTES - 1) / CHUNK_BYTES + 1
+    const val MIME_IMAGE = "image/webp"
+    const val MIME_VIDEO = "video/mp4"
+
+    fun isVideo(mime: String) = mime.startsWith("video/")
+    fun chunkCount(totalBytes: Int, chunkBytes: Int = CHUNK_BYTES) = (totalBytes + chunkBytes - 1) / chunkBytes
+
+    /** Structural sanity of a META before anything is stored for it. */
+    fun isSane(m: MediaMeta): Boolean =
+        m.id.size == 16 && m.sha256.size == 32 && m.width in 1..4096 && m.height in 1..4096 &&
+            m.durationMs in 0..MAX_VIDEO_MS && m.chunkBytes in 1..CHUNK_BYTES && m.totalBytes >= 1 &&
+            m.totalBytes <= (if (isVideo(m.mime)) MAX_VIDEO_BYTES else MAX_IMAGE_BYTES) &&
+            m.chunks == chunkCount(m.totalBytes, m.chunkBytes) && m.chunks <= MAX_CHUNKS &&
+            (m.thumb == null || m.thumb.size <= MAX_THUMB_BYTES) && (m.mime == MIME_IMAGE || m.mime == MIME_VIDEO) &&
+            (m.caption == null || m.caption.length <= 500)
+
+    /** Expected size of slice [index] of a file of [totalBytes]. */
+    fun sliceSize(index: Int, totalBytes: Int, chunkBytes: Int): Int {
+        val n = chunkCount(totalBytes, chunkBytes)
+        return if (index < n - 1) chunkBytes else totalBytes - (n - 1) * chunkBytes
+    }
+}
 
 /** One push-to-talk audio frame, encrypted with the link's voice key. */
 @Serializable

@@ -11,8 +11,13 @@ import app.farhop.data.db.GroupDeliveryEntity
 import app.farhop.data.db.GroupEntity
 import app.farhop.data.db.GroupMemberEntity
 import app.farhop.data.db.HandoffEntity
+import app.farhop.data.db.MediaChunkEntity
+import app.farhop.data.db.MediaEntity
+import app.farhop.data.db.MediaState
 import app.farhop.data.db.MeshDatabase
 import app.farhop.data.db.MessageEntity
+import app.farhop.media.MediaFiles
+import app.farhop.media.PreparedMedia
 import app.farhop.data.db.MessageState
 import app.farhop.data.db.MetVia
 import app.farhop.identity.IdentityStore
@@ -28,6 +33,9 @@ import app.farhop.protocol.Frame
 import app.farhop.protocol.FrameType
 import app.farhop.protocol.GroupCard
 import app.farhop.protocol.HelloBody
+import app.farhop.protocol.Media
+import app.farhop.protocol.MediaChunk
+import app.farhop.protocol.MediaMeta
 import app.farhop.protocol.MemberCard
 import app.farhop.protocol.Payload
 import app.farhop.protocol.Presence
@@ -125,6 +133,8 @@ class MeshEngine(
     private val db: MeshDatabase,
     private val settingsRepo: SettingsRepository,
     private val storageCipher: SecretBox,
+    /** Encrypted photo / clip storage. */
+    val files: MediaFiles,
     /** What we announce in Hello.caps; PCM is always included. */
     private val localCaps: List<String> = listOf(VoiceCodec.CAP_PCM16),
 ) {
@@ -285,6 +295,10 @@ class MeshEngine(
                 db.encounters().purge(now - ENCOUNTER_RETENTION_MS)
                 db.handoffs().purge(now - HANDOFF_RETENTION_MS)
                 chains.advance(now, settings.ttlMillis)
+                db.media().purgeOrphans(now - ORPHAN_CHUNK_RETENTION_MS)
+                for (id in db.media().stalePending(now - SETTLED_RETENTION_MS)) {
+                    db.media().deleteChunks(id); db.media().delete(id); files.delete(id)
+                }
             }.onFailure { MeshLog.w("maintenance failed", it) }
             delay(MAINTENANCE_INTERVAL_MS)
         }
@@ -675,6 +689,7 @@ class MeshEngine(
     /** Removes the contact and everything tied to them on this phone. */
     suspend fun removeContact(contactId: String) {
         post { dropLinksTo(contactId) }
+        deleteConversationMedia(contactId)
         db.messages().deleteConversation(contactId)
         chains.forget(contactId)
         db.contacts().delete(contactId)
@@ -722,7 +737,7 @@ class MeshEngine(
         val me = identityStore.current ?: return null
         val contact = db.contacts().get(contactId) ?: return null
         if (!contact.mutual || contact.blocked) return null
-        val body = text.trim().take(Wire.MAX_TEXT_CHARS)
+        val body = Wire.clip(text.trim())
         if (body.isEmpty()) return null
         val settings = settingsRepo.current()
         val bundle = seal(me, contact.target(), BundleKind.TEXT, Payload(senderSignPub = me.signPub, senderName = me.name, text = body), settings) ?: return null
@@ -757,6 +772,7 @@ class MeshEngine(
         settings: MeshSettings,
         copies: Int = settings.sprayCopies,
         ttlMillis: Long = settings.ttlMillis,
+        maxHops: Int = settings.maxHops,
     ): Bundle? {
         val chain = chains.sealing(to.nodeId)
         return BundleCodec.seal(
@@ -766,7 +782,7 @@ class MeshEngine(
             kind = kind,
             payload = payload,
             ttlMillis = ttlMillis,
-            maxHops = settings.maxHops,
+            maxHops = maxHops,
             copies = copies,
             extras = BundleCodec.Extras(chainId = chain?.chainId, chainKey = chain?.key, period = chain?.period ?: 0, kemPub = to.kemPub),
         )
@@ -808,7 +824,14 @@ class MeshEngine(
         val now = System.currentTimeMillis()
         val peerKey = link.peerKey
         link.nodeId?.let { nodeId ->
-            db.bundles().forDestination(nodeId, now, PUSH_BATCH).forEach { offer(link, it, toDestination = true) }
+            // Everything addressed to them, in batches (a video clip is a few hundred slices).
+            while (true) {
+                val batch = db.bundles().forDestination(nodeId, now, PUSH_BATCH)
+                if (batch.isEmpty()) break
+                var any = false
+                for (b in batch) if (offer(link, b, toDestination = true)) any = true
+                if (!any || batch.size < PUSH_BATCH) break
+            }
         }
         if (link.peerRelays && link.pushed < MAX_PUSH_PER_LINK) {
             val candidates = db.bundles().forRelay(peerKey, now, (MAX_PUSH_PER_LINK - link.pushed).coerceAtMost(PUSH_BATCH))
@@ -820,18 +843,18 @@ class MeshEngine(
         }
     }
 
-    private suspend fun offer(link: Link, b: BundleEntity, toDestination: Boolean) {
-        val frame = Wire.decode(b.bytes) ?: return
-        val bundle = frame.bundle ?: return
+    private suspend fun offer(link: Link, b: BundleEntity, toDestination: Boolean): Boolean {
+        val frame = Wire.decode(b.bytes) ?: return false
+        val bundle = frame.bundle ?: return false
         val give = when {
             toDestination -> bundle.copies
             link.anonymous -> 1
             else -> bundle.copies / 2
         }
         val keep = if (toDestination) bundle.copies else (bundle.copies - give).coerceAtLeast(1)
-        if (!toDestination && give < 1) return
+        if (!toDestination && give < 1) return false
         val outgoing = Bundle(bundle.h, bundle.hops, give, bundle.eph, bundle.ct, bundle.sig)
-        if (!transport.send(link.endpointId, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = outgoing)))) return
+        if (!transport.send(link.endpointId, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = outgoing)))) return false
         link.sent++
         link.pushed++
         db.handoffs().insert(HandoffEntity(b.id, link.peerKey, System.currentTimeMillis(), toDestination))
@@ -843,6 +866,7 @@ class MeshEngine(
         }
         if (b.origin == BundleOrigin.LOCAL) advanceMessageFor(b.id, if (toDestination) MessageState.SENT_TO_PEER else MessageState.RELAYED)
         linksMutex.withLock { publishLinks() }
+        return true
     }
 
     private suspend fun advanceMessageFor(bundleId: String, state: Int) {
@@ -975,7 +999,7 @@ class MeshEngine(
                 db.messages().insert(
                     MessageEntity(
                         id = id, contactId = senderId, outgoing = false,
-                        bodyEnc = storageCipher.wrap(text.take(Wire.MAX_TEXT_CHARS).toByteArray()),
+                        bodyEnc = storageCipher.wrap(Wire.clip(text).toByteArray()),
                         createdAt = bundle.h.created.coerceAtMost(now), state = MessageState.RECEIVED, kind = BundleKind.TEXT, expiresAt = bundle.h.expires,
                     ),
                 )
@@ -1017,7 +1041,7 @@ class MeshEngine(
                 db.messages().insert(
                     MessageEntity(
                         id = id, contactId = senderId, outgoing = false,
-                        bodyEnc = storageCipher.wrap(text.take(Wire.MAX_TEXT_CHARS).toByteArray()),
+                        bodyEnc = storageCipher.wrap(Wire.clip(text).toByteArray()),
                         createdAt = bundle.h.created.coerceAtMost(now), state = MessageState.RECEIVED, kind = BundleKind.GROUP_TEXT,
                         expiresAt = bundle.h.expires, groupId = gid,
                     ),
@@ -1030,13 +1054,204 @@ class MeshEngine(
                 val gid = payload.groupId?.toHex() ?: return
                 db.groups().removeMember(gid, senderId)
             }
+            BundleKind.MEDIA_META -> {
+                val c = existing ?: return
+                if (!c.mutual) return
+                val meta = payload.media ?: return
+                if (!Media.isSane(meta)) { MeshLog.w("insane media meta from ${MeshLog.short(senderId)}"); return }
+                val mediaId = meta.id.toHex()
+                if (db.media().get(mediaId) != null) return
+                val id = bundle.h.id.toHex()
+                db.contacts().touch(senderId, now)
+                db.messages().insert(
+                    MessageEntity(
+                        id = id, contactId = senderId, outgoing = false,
+                        bodyEnc = storageCipher.wrap(mediaLabel(meta.mime).toByteArray()),
+                        createdAt = bundle.h.created.coerceAtMost(now), state = MessageState.RECEIVED, kind = BundleKind.MEDIA_META,
+                        expiresAt = bundle.h.expires, mediaId = mediaId,
+                    ),
+                )
+                db.media().upsert(
+                    MediaEntity(
+                        id = mediaId, messageId = id, contactId = senderId, outgoing = false, mime = meta.mime,
+                        width = meta.width, height = meta.height, durationMs = meta.durationMs, totalBytes = meta.totalBytes,
+                        chunkBytes = meta.chunkBytes, chunks = meta.chunks, sha256 = meta.sha256,
+                        thumbEnc = meta.thumb?.takeIf { it.isNotEmpty() }?.let { storageCipher.wrap(it) },
+                        direct = meta.direct, state = MediaState.PENDING, createdAt = now,
+                    ),
+                )
+                db.media().refreshReceived(mediaId)
+                _incoming.tryEmit(IncomingMessage(senderId, c.name, id, IncomingKind.MESSAGE))
+                tryAssemble(me, c, mediaId)
+            }
+            BundleKind.MEDIA_CHUNK -> {
+                val c = existing ?: return
+                if (!c.mutual) return
+                val chunk = payload.chunk ?: return
+                if (chunk.id.size != 16 || chunk.index < 0 || chunk.index >= Media.MAX_CHUNKS || chunk.data.isEmpty() || chunk.data.size > Media.CHUNK_BYTES) return
+                val mediaId = chunk.id.toHex()
+                val media = db.media().get(mediaId)
+                if (media != null) {
+                    if (media.state == MediaState.COMPLETE || media.outgoing || media.contactId != senderId) return
+                    if (chunk.index >= media.chunks || chunk.data.size != Media.sliceSize(chunk.index, media.totalBytes, media.chunkBytes)) return
+                } else if (db.media().orphanCountFrom(senderId) >= MAX_ORPHAN_CHUNKS_PER_CONTACT) {
+                    return
+                }
+                db.media().insertChunk(MediaChunkEntity(mediaId, chunk.index, senderId, chunk.data, now))
+                if (media != null) {
+                    db.media().refreshReceived(mediaId)
+                    tryAssemble(me, c, mediaId)
+                }
+            }
+            BundleKind.DELETE -> {
+                // Either side of a 1:1 chat may remove a message from both phones.
+                val target = payload.ackOf?.toHex() ?: return
+                val msg = db.messages().get(target) ?: return
+                if (msg.contactId != senderId || msg.groupId != null) return
+                removeMessageLocally(msg)
+            }
             else -> Unit
         }
     }
 
-    private suspend fun sendAck(me: LocalIdentity, to: Target, original: Bundle) {
+    /** Joins the slices once they are all here, checks the hash, stores the file and acknowledges the META. */
+    private suspend fun tryAssemble(me: LocalIdentity, from: ContactEntity, mediaId: String) {
+        val media = db.media().get(mediaId) ?: return
+        if (media.state == MediaState.COMPLETE) return
+        if (db.media().chunkCount(mediaId) < media.chunks) return
+        val parts = db.media().chunks(mediaId)
+        if (parts.size != media.chunks || parts.any { it.contactId != from.nodeId }) return
+        val out = java.io.ByteArrayOutputStream(media.totalBytes)
+        for ((i, p) in parts.withIndex()) {
+            if (p.idx != i || p.data.size != Media.sliceSize(i, media.totalBytes, media.chunkBytes)) { discardMedia(media); return }
+            out.write(p.data)
+        }
+        val bytes = out.toByteArray()
+        if (bytes.size != media.totalBytes || !Crypto.sha256(bytes).contentEquals(media.sha256)) {
+            MeshLog.w("media ${MeshLog.short(mediaId)} failed its hash; dropped"); discardMedia(media); return
+        }
+        files.write(mediaId, bytes)
+        db.media().deleteChunks(mediaId)
+        db.media().setState(mediaId, MediaState.COMPLETE)
+        db.media().refreshReceived(mediaId)
+        sendAckFor(me, from.target(), media.messageId.hexToBytes())
+    }
+
+    private suspend fun discardMedia(media: MediaEntity) {
+        db.media().deleteChunks(media.id)
+        db.media().delete(media.id)
+        db.messages().delete(media.messageId)
+        files.delete(media.id)
+    }
+
+    private suspend fun removeMessageLocally(msg: MessageEntity) {
+        msg.mediaId?.let { id ->
+            db.media().get(id)?.let { m ->
+                if (m.bundleIds.isNotEmpty()) db.bundles().deleteByIds(m.bundleIds.split(','))
+            }
+            db.media().deleteChunks(id); db.media().delete(id); files.delete(id)
+        }
+        if (msg.outgoing) db.bundles().deleteByIds(listOf(msg.id))
+        db.messages().delete(msg.id)
+    }
+
+    /**
+     * Sends a photo or clip to a friend. The META (description + thumbnail)
+     * travels like text. Photo slices travel through the mesh too; clip slices
+     * get `maxHops = 0`, so only a direct link to the recipient ever carries
+     * them. Returns the message id.
+     */
+    suspend fun sendMedia(contactId: String, media: PreparedMedia): String? {
+        val me = identityStore.current ?: return null
+        val contact = db.contacts().get(contactId) ?: return null
+        if (!contact.mutual || contact.blocked) return null
+        val limit = if (Media.isVideo(media.mime)) Media.MAX_VIDEO_BYTES else Media.MAX_IMAGE_BYTES
+        if (media.bytes.isEmpty() || media.bytes.size > limit) return null
         val settings = settingsRepo.current()
-        val ack = seal(me, to, BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = original.h.id), settings, copies = CONTROL_COPIES) ?: return
+        val mediaId = Crypto.randomBytes(16)
+        val chunks = Media.chunkCount(media.bytes.size)
+        val meta = MediaMeta(
+            id = mediaId, mime = media.mime, width = media.width, height = media.height, durationMs = media.durationMs,
+            totalBytes = media.bytes.size, chunkBytes = Media.CHUNK_BYTES, chunks = chunks, sha256 = Crypto.sha256(media.bytes),
+            thumb = media.thumb.takeIf { it.isNotEmpty() && it.size <= Media.MAX_THUMB_BYTES }, direct = media.direct,
+        )
+        val metaBundle = seal(me, contact.target(), BundleKind.MEDIA_META, Payload(senderSignPub = me.signPub, senderName = me.name, media = meta), settings) ?: return null
+        val messageId = metaBundle.h.id.toHex()
+        val mediaHex = mediaId.toHex()
+        val now = System.currentTimeMillis()
+        val ids = ArrayList<String>(chunks + 1)
+        ids += messageId
+        val sliceBundles = ArrayList<Bundle>(chunks)
+        for (i in 0 until chunks) {
+            val from = i * Media.CHUNK_BYTES
+            val slice = media.bytes.copyOfRange(from, minOf(from + Media.CHUNK_BYTES, media.bytes.size))
+            val b = seal(
+                me, contact.target(), BundleKind.MEDIA_CHUNK,
+                Payload(senderSignPub = me.signPub, senderName = me.name, chunk = MediaChunk(mediaId, i, slice)), settings,
+                copies = if (media.direct) 1 else settings.sprayCopies,
+                maxHops = if (media.direct) 0 else settings.maxHops,
+            ) ?: return null
+            sliceBundles += b
+            ids += b.h.id.toHex()
+        }
+        files.write(mediaHex, media.bytes)
+        db.messages().insert(
+            MessageEntity(
+                id = messageId, contactId = contactId, outgoing = true,
+                bodyEnc = storageCipher.wrap(mediaLabel(media.mime).toByteArray()),
+                createdAt = now, state = MessageState.QUEUED, kind = BundleKind.MEDIA_META, expiresAt = metaBundle.h.expires, mediaId = mediaHex,
+            ),
+        )
+        db.media().upsert(
+            MediaEntity(
+                id = mediaHex, messageId = messageId, contactId = contactId, outgoing = true, mime = media.mime,
+                width = media.width, height = media.height, durationMs = media.durationMs, totalBytes = media.bytes.size,
+                chunkBytes = Media.CHUNK_BYTES, chunks = chunks, sha256 = meta.sha256,
+                thumbEnc = meta.thumb?.let { storageCipher.wrap(it) }, direct = media.direct, state = MediaState.COMPLETE,
+                received = chunks, createdAt = now, bundleIds = ids.joinToString(","),
+            ),
+        )
+        storeBundle(metaBundle, BundleOrigin.LOCAL, receivedFrom = null)
+        sliceBundles.forEach { storeBundle(it, BundleOrigin.LOCAL, receivedFrom = null) }
+        post { pushToAllLinks() }
+        return messageId
+    }
+
+    /**
+     * Removes a 1:1 message here and, with [everyone], asks the other phone to
+     * do the same. Anything of ours still travelling for it is withdrawn.
+     */
+    suspend fun deleteMessage(messageId: String, everyone: Boolean): Boolean {
+        val me = identityStore.current ?: return false
+        val msg = db.messages().get(messageId) ?: return false
+        if (msg.groupId != null) { db.messages().delete(messageId); return true }
+        removeMessageLocally(msg)
+        if (everyone) {
+            val c = db.contacts().get(msg.contactId) ?: return true
+            if (c.blocked) return true
+            val settings = settingsRepo.current()
+            seal(me, c.target(), BundleKind.DELETE, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = messageId.hexToBytes()), settings, copies = CONTROL_COPIES)
+                ?.let { storeBundle(it, BundleOrigin.LOCAL, receivedFrom = null) }
+            post { pushToAllLinks() }
+        }
+        return true
+    }
+
+    /** Deleting a whole chat also drops its encrypted photo and clip files. */
+    suspend fun deleteConversationMedia(contactId: String) {
+        for (id in db.media().idsForContact(contactId)) {
+            db.media().get(id)?.let { m -> if (m.bundleIds.isNotEmpty()) db.bundles().deleteByIds(m.bundleIds.split(',')) }
+            db.media().deleteChunks(id); db.media().delete(id); files.delete(id)
+        }
+    }
+
+    private fun mediaLabel(mime: String) = if (Media.isVideo(mime)) "🎬 Video" else "📷 Photo"
+
+    private suspend fun sendAck(me: LocalIdentity, to: Target, original: Bundle) = sendAckFor(me, to, original.h.id)
+
+    private suspend fun sendAckFor(me: LocalIdentity, to: Target, bundleId: ByteArray) {
+        val settings = settingsRepo.current()
+        val ack = seal(me, to, BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = bundleId), settings, copies = CONTROL_COPIES) ?: return
         storeBundle(ack, BundleOrigin.LOCAL, receivedFrom = null)
         pushToAllLinks()
     }
@@ -1146,7 +1361,7 @@ class MeshEngine(
         val me = identityStore.current ?: return null
         val g = db.groups().get(groupId) ?: return null
         if (!g.joined) return null
-        val body = text.trim().take(Wire.MAX_TEXT_CHARS)
+        val body = Wire.clip(text.trim())
         if (body.isEmpty()) return null
         val settings = settingsRepo.current()
         val messageId = Crypto.randomBytes(16).toHex()
@@ -1236,6 +1451,9 @@ class MeshEngine(
         private const val MAX_PUSH_PER_LINK = 200
         private const val MAX_ANON_HANDOFFS = 2
         private const val MAX_PROBES_PER_LINK = 20
+        /** Slices that arrived before their META, per friend (≈ 3 MB). */
+        private const val MAX_ORPHAN_CHUNKS_PER_CONTACT = 200
+        private const val ORPHAN_CHUNK_RETENTION_MS = 2L * 24 * 60 * 60 * 1000
         private const val MAX_BLOOM_FILL = 0.5
         private const val PER_PEER_QUOTA_DIVISOR = 4
         private const val UNTRUSTED_POOL_DIVISOR = 4

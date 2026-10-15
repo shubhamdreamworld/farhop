@@ -17,14 +17,17 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         GroupEntity::class,
         GroupMemberEntity::class,
         GroupDeliveryEntity::class,
+        MediaEntity::class,
+        MediaChunkEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 3, to = 4)],
+    autoMigrations = [androidx.room.AutoMigration(from = 3, to = 4), androidx.room.AutoMigration(from = 4, to = 5)],
 )
 abstract class MeshDatabase : RoomDatabase() {
     abstract fun contacts(): ContactDao
     abstract fun messages(): MessageDao
+    abstract fun media(): MediaDao
     abstract fun bundles(): BundleDao
     abstract fun handoffs(): HandoffDao
     abstract fun encounters(): EncounterDao

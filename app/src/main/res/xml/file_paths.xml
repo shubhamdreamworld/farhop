@@ -2,4 +2,6 @@
 <paths>
     <!-- Only the copied APK for "Share Farhop" is ever exposed. -->
     <cache-path name="share" path="share/" />
+    <!-- Where the camera app writes a photo or clip before Farhop shrinks and encrypts it. -->
+    <cache-path name="capture" path="capture/" />
 </paths>

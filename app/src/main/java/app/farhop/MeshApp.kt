@@ -4,6 +4,9 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import androidx.emoji2.bundled.BundledEmojiCompatConfig
+import androidx.emoji2.text.EmojiCompat
+import java.util.concurrent.Executor
 
 class MeshApp : Application() {
     lateinit var container: AppContainer
@@ -11,6 +14,8 @@ class MeshApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Bundled emoji font: every emoji, including the newest, renders on every phone without a download.
+        EmojiCompat.init(BundledEmojiCompatConfig(this, Executor { it.run() }).setReplaceAll(true))
         container = AppContainer(this)
         createChannels()
     }

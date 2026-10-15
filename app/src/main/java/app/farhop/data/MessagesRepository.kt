@@ -5,18 +5,23 @@ import app.farhop.data.db.ConversationRow
 import app.farhop.data.db.GroupEntity
 import app.farhop.data.db.GroupMemberEntity
 import app.farhop.data.db.GroupRow
+import app.farhop.data.db.MediaEntity
 import app.farhop.data.db.MeshDatabase
 import app.farhop.data.db.MessageEntity
 import app.farhop.data.db.MetVia
 import app.farhop.identity.NodeId
+import app.farhop.media.PreparedMedia
 import app.farhop.mesh.MeshEngine
 import app.farhop.protocol.ContactCard
 import app.farhop.security.Crypto
 import app.farhop.security.SecretBox
 import app.farhop.util.toHex
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /** A message with its body decrypted for display. */
 data class Message(
@@ -30,6 +35,24 @@ data class Message(
     val deliveredAt: Long?,
     val groupId: String? = null,
     val deliveredCount: Int = 0,
+    val kind: Int = 1,
+    /** Set for photo / clip messages; look it up in [MessagesRepository.media]. */
+    val mediaId: String? = null,
+)
+
+/** What the chat needs to draw a photo or clip bubble. */
+data class MediaUi(
+    val id: String,
+    val mime: String,
+    val width: Int,
+    val height: Int,
+    val durationMs: Int,
+    val complete: Boolean,
+    val received: Int,
+    val chunks: Int,
+    val direct: Boolean,
+    val outgoing: Boolean,
+    val thumb: ByteArray?,
 )
 
 /** One row in the Chats list: a person or a group. */
@@ -75,6 +98,10 @@ class MessagesRepository(
     fun groupConversation(groupId: String): Flow<List<Message>> =
         db.messages().observeGroup(groupId).map { list -> list.map { it.toMessage() } }
 
+    /** Photos and clips in one chat, keyed by media id. */
+    fun media(contactId: String): Flow<Map<String, MediaUi>> =
+        db.media().observeForContact(contactId).map { list -> list.associate { it.id to it.toUi() } }
+
     fun contact(contactId: String): Flow<ContactEntity?> = db.contacts().observe(contactId)
     fun contacts(): Flow<List<ContactEntity>> = db.contacts().observeAll()
     fun friends(): Flow<List<ContactEntity>> = db.contacts().observeFriends()
@@ -84,6 +111,7 @@ class MessagesRepository(
     fun chainCount(contactId: String): Flow<Int> = db.chains().observeCountFor(contactId)
 
     suspend fun send(contactId: String, text: String): String? = engine.sendText(contactId, text)
+    suspend fun sendMedia(contactId: String, media: PreparedMedia): String? = engine.sendMedia(contactId, media)
     suspend fun sendToGroup(groupId: String, text: String): String? = engine.sendGroupText(groupId, text)
     suspend fun protectionFor(contactId: String): Int = engine.protectionFor(contactId)
     suspend fun markRead(contactId: String) = db.messages().markRead(contactId)
@@ -92,8 +120,19 @@ class MessagesRepository(
     suspend fun setBlocked(contactId: String, blocked: Boolean) = engine.setBlocked(contactId, blocked)
     suspend fun rename(contactId: String, name: String) = db.contacts().rename(contactId, name.trim().take(32))
 
+    /** The full decrypted photo / clip bytes, for the viewer. */
+    suspend fun loadMedia(mediaId: String): ByteArray? = withContext(Dispatchers.IO) { engine.files.read(mediaId) }
+
+    /** A short-lived plain file for the video player; call [discardPlayable] when the viewer closes. */
+    suspend fun playable(mediaId: String): File? = withContext(Dispatchers.IO) { engine.files.playable(mediaId) }
+    fun discardPlayable(mediaId: String) = engine.files.discardPlayable(mediaId)
+
+    /** Removes one message here; with [everyone], on the other person's phone too. */
+    suspend fun deleteMessage(messageId: String, everyone: Boolean): Boolean = engine.deleteMessage(messageId, everyone)
+
     /** Clears the chat on this phone and hides it until something new arrives. */
     suspend fun deleteConversation(contactId: String) {
+        engine.deleteConversationMedia(contactId)
         db.messages().deleteConversation(contactId)
         db.contacts().setArchived(contactId, System.currentTimeMillis())
     }
@@ -123,7 +162,7 @@ class MessagesRepository(
     }
 
     suspend fun importCard(card: ContactCard, mySignPub: ByteArray): ImportResult {
-        if (card.signPub.size != 32 || card.dhPub.size != 32) return ImportResult.Invalid
+        if (card.signPub.size != 32 || !Crypto.isUsableX25519(card.dhPub)) return ImportResult.Invalid
         if (card.kemHash != null && card.kemHash.size != 32) return ImportResult.Invalid
         if (card.signPub.contentEquals(mySignPub)) return ImportResult.Self
         val id = NodeId.of(card.signPub).toHex()
@@ -157,6 +196,14 @@ class MessagesRepository(
         deliveredAt = deliveredAt,
         groupId = groupId,
         deliveredCount = deliveredCount,
+        kind = kind,
+        mediaId = mediaId,
+    )
+
+    private fun MediaEntity.toUi() = MediaUi(
+        id = id, mime = mime, width = width, height = height, durationMs = durationMs,
+        complete = state == app.farhop.data.db.MediaState.COMPLETE, received = received, chunks = chunks,
+        direct = direct, outgoing = outgoing, thumb = thumbEnc?.let { storage.unwrap(it) },
     )
 
     private fun ConversationRow.toConversation() = Conversation(

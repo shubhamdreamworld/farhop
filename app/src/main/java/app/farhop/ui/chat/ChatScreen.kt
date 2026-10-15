@@ -1,6 +1,12 @@
 package app.farhop.ui.chat
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +35,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +61,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.farhop.AppContainer
+import app.farhop.data.MediaUi
 import app.farhop.data.Message
+import app.farhop.data.MessagesRepository
+import app.farhop.media.MediaPrep
+import app.farhop.media.PrepResult
+import app.farhop.protocol.BundleKind
 import app.farhop.data.db.MessageState
 import app.farhop.protocol.VoiceText
 import app.farhop.ui.MeshUiState
@@ -74,13 +89,56 @@ fun ChatScreen(
 ) {
     val contact by container.messages.contact(contactId).collectAsStateWithLifecycle(initialValue = null)
     val messages by container.messages.conversation(contactId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val media by container.messages.media(contactId).collectAsStateWithLifecycle(initialValue = emptyMap())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
+    var showAttach by remember { mutableStateOf(false) }
+    var preparing by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var viewing by remember { mutableStateOf<MediaUi?>(null) }
+    var captureUri by remember { mutableStateOf<Uri?>(null) }
 
     val link = state.authenticatedLinks.firstOrNull { it.nodeId == contactId }
     val relaysAvailable = state.authenticatedLinks.any { it.peerRelays && it.nodeId != contactId }
+
+    fun attach(uri: Uri?, video: Boolean, fromCapture: Boolean) {
+        if (uri == null) return
+        preparing = true
+        scope.launch {
+            when (val r = if (video) MediaPrep.video(context, uri) else MediaPrep.image(context, uri)) {
+                is PrepResult.Ready -> if (container.messages.sendMedia(contactId, r.media) == null) notice = "Could not send that."
+                is PrepResult.Refused -> notice = r.reason
+            }
+            if (fromCapture) Capture.discard(context, uri)
+            preparing = false
+        }
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { attach(it, video = false, fromCapture = false) }
+    val pickClip = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { attach(it, video = true, fromCapture = false) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) attach(captureUri, video = false, fromCapture = true) else captureUri?.let { Capture.discard(context, it) } }
+    val recordClip = rememberLauncherForActivityResult(Capture.RecordClip()) { ok -> if (ok) attach(captureUri, video = true, fromCapture = true) else captureUri?.let { Capture.discard(context, it) } }
+
+    if (showAttach) {
+        AttachSheet(
+            directLink = link != null,
+            onDismiss = { showAttach = false },
+            onPick = { choice ->
+                showAttach = false
+                runCatching {
+                    when (choice) {
+                        AttachChoice.PHOTO_GALLERY -> pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        AttachChoice.CLIP_GALLERY -> pickClip.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        AttachChoice.PHOTO_CAMERA -> { captureUri = Capture.newTarget(context, "jpg"); takePhoto.launch(captureUri!!) }
+                        AttachChoice.CLIP_CAMERA -> { captureUri = Capture.newTarget(context, "mp4"); recordClip.launch(captureUri!!) }
+                    }
+                }.onFailure { notice = "No camera or gallery app was found on this phone." }
+            },
+        )
+    }
+    viewing?.let { v -> MediaViewer(container.messages, v.id, v.mime, onClose = { viewing = null }) }
 
     var protection by remember { mutableStateOf(0) }
     LaunchedEffect(contactId, link, contact?.kemPub) { protection = container.messages.protectionFor(contactId) }
@@ -209,17 +267,36 @@ fun ChatScreen(
             items(messages, key = { it.id }) { msg ->
                 val prev = messages.getOrNull(messages.indexOf(msg) - 1)
                 val grouped = prev != null && prev.outgoing == msg.outgoing && msg.createdAt - prev.createdAt < 120_000
-                Bubble(msg, grouped)
+                Bubble(
+                    msg = msg,
+                    grouped = grouped,
+                    media = msg.mediaId?.let { media[it] },
+                    linked = link != null,
+                    onOpenMedia = { mu -> if (mu.complete) viewing = mu },
+                    onDelete = { everyone -> scope.launch { container.messages.deleteMessage(msg.id, everyone) } },
+                )
             }
         }
 
         // Composer
         Column(Modifier.fillMaxWidth().background(m.surface2).windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
             Hairline()
+            val line = notice ?: if (preparing) "Preparing…" else null
+            if (line != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = if (notice != null) m.danger else m.textMuted, modifier = Modifier.weight(1f))
+                    if (notice != null) Text("OK", style = MaterialTheme.typography.labelLarge, color = m.signal, modifier = Modifier.clickable { notice = null }.padding(4.dp))
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                val canAttach = contact?.blocked != true && contact?.mutual == true && !preparing
+                IconButton(onClick = { showAttach = true }, enabled = canAttach, modifier = Modifier.size(46.dp)) {
+                    Icon(Icons.Rounded.AddCircle, contentDescription = "Send a photo or clip", tint = if (canAttach) m.signal else m.textFaint, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.width(4.dp))
                 Box(
                     Modifier
                         .weight(1f)
@@ -270,26 +347,53 @@ fun ChatScreen(
     }
 }
 
+/**
+ * One message. Long-press for "Delete for me" / "Delete for everyone"; the
+ * second one asks the other phone to drop its copy too, and either side of
+ * the chat may do it.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(msg: Message, grouped: Boolean) {
+private fun Bubble(
+    msg: Message,
+    grouped: Boolean,
+    media: MediaUi?,
+    linked: Boolean,
+    onOpenMedia: (MediaUi) -> Unit,
+    onDelete: (everyone: Boolean) -> Unit,
+) {
     val m = MaterialTheme.farhop
+    var menu by remember { mutableStateOf(false) }
     val shape = if (msg.outgoing) {
         RoundedCornerShape(topStart = 20.dp, topEnd = if (grouped) 20.dp else 6.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
     } else {
         RoundedCornerShape(topStart = if (grouped) 20.dp else 6.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
     }
+    val isMedia = msg.kind == BundleKind.MEDIA_META
     Row(
         Modifier.fillMaxWidth().padding(top = if (grouped) 0.dp else 8.dp),
         horizontalArrangement = if (msg.outgoing) Arrangement.End else Arrangement.Start,
     ) {
+        Box {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Delete for me") }, onClick = { menu = false; onDelete(false) })
+                DropdownMenuItem(text = { Text("Delete for everyone", color = m.danger) }, onClick = { menu = false; onDelete(true) })
+            }
         Column(
             Modifier
                 .widthIn(max = 300.dp)
                 .clip(shape)
                 .background(if (msg.outgoing) m.bubbleOut else m.bubbleIn)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .combinedClickable(
+                    onClick = { if (isMedia && media != null) onOpenMedia(media) },
+                    onLongClick = { menu = true },
+                )
+                .padding(horizontal = if (isMedia) 6.dp else 14.dp, vertical = if (isMedia) 6.dp else 10.dp),
         ) {
-            if (VoiceText.isVoice(msg.body)) {
+            if (isMedia) {
+                if (media != null) MediaBubble(media, linked, width = 240.dp)
+                else Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = m.textMuted)
+            } else if (VoiceText.isVoice(msg.body)) {
                 // A push-to-talk burst that was transcribed on the sender's phone.
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(
@@ -317,6 +421,7 @@ private fun Bubble(msg: Message, grouped: Boolean) {
                     }
                 }
             }
+        }
         }
     }
 }

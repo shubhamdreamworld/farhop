@@ -32,6 +32,12 @@
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- So the camera app can be found for "Take photo" / "Record clip" (no camera permission needed). -->
+    <queries>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+        <intent><action android:name="android.media.action.VIDEO_CAPTURE" /></intent>
+    </queries>
+
     <application
         android:name=".MeshApp"
         android:allowBackup="false"
@@ -62,6 +68,15 @@
             android:foregroundServiceType="connectedDevice|microphone" />
 
         <!-- Lets "Share Farhop" hand our own APK to Bluetooth / Quick Share. -->
+        <!-- EmojiCompat is configured in MeshApp with the bundled font; stop the default (downloadable) initializer. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+        </provider>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
