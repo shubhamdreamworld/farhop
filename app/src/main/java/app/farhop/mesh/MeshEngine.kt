@@ -38,7 +38,7 @@ import app.farhop.protocol.VoiceCodec
 import app.farhop.protocol.VoiceFrame
 import app.farhop.protocol.Wire
 import app.farhop.security.Crypto
-import app.farhop.security.KeystoreWrap
+import app.farhop.security.SecretBox
 import app.farhop.transport.Transport
 import app.farhop.transport.TransportEvent
 import app.farhop.util.MeshLog
@@ -117,7 +117,7 @@ class MeshEngine(
     private val transport: Transport,
     private val db: MeshDatabase,
     private val settingsRepo: SettingsRepository,
-    private val storageCipher: KeystoreWrap,
+    private val storageCipher: SecretBox,
     /** What we announce in Hello.caps; PCM is always included. */
     private val localCaps: List<String> = listOf(VoiceCodec.CAP_PCM16),
 ) {

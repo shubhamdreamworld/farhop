@@ -4,7 +4,7 @@ import app.farhop.data.db.ChainDao
 import app.farhop.data.db.SessionChainEntity
 import app.farhop.protocol.BundleCodec
 import app.farhop.security.Crypto
-import app.farhop.security.KeystoreWrap
+import app.farhop.security.SecretBox
 import app.farhop.util.hexToBytes
 import app.farhop.util.toHex
 
@@ -23,7 +23,7 @@ import app.farhop.util.toHex
  * phone later therefore reveals nothing that was sealed before the floor,
  * even with the long-term X25519 key in hand.
  */
-class SessionChains(private val dao: ChainDao, private val storage: KeystoreWrap) {
+class SessionChains(private val dao: ChainDao, private val storage: SecretBox) {
 
     class Sealing(val chainId: ByteArray, val key: ByteArray, val period: Long)
 

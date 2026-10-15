@@ -110,6 +110,7 @@ dependencies {
     implementation(libs.play.services.code.scanner)
     implementation(libs.zxing.core)
     implementation(libs.bouncycastle.bcprov)
+    implementation(libs.sqlcipher.android)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

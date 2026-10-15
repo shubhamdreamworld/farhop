@@ -22,9 +22,12 @@ Then:
 
 ## 2. First run (one minute)
 
-1. Type the name friends should see. Tap **Create my identity**. Farhop makes your private keys on the phone — nothing is sent anywhere.
-2. Tap **Continue**.
-3. Tap **Allow** on each card: *Nearby devices*, *Microphone*, *Notifications*, *Run in the background*. Then **Start the mesh**.
+1. **Choose a 6-digit passcode** and type it twice. It locks everything Farhop keeps on the phone. **Write it down somewhere safe — it cannot be recovered**, and five wrong tries in a row erase the app.
+2. Type the name friends should see. Tap **Create my identity**. Farhop makes your private keys on the phone — nothing is sent anywhere.
+3. Choose who can see you nearby (friends only, or anyone with Farhop), then **Continue**.
+4. Tap **Allow** on each card: *Nearby devices*, *Microphone*, *Notifications*, *Run in the background*. Then **Start the mesh**.
+
+Farhop asks for the passcode again after 5 minutes away (change it in Settings → Security) and after every phone restart.
 
 That's it. The green capsule at the top says **Listening**.
 

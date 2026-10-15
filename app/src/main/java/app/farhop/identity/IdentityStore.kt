@@ -2,7 +2,7 @@ package app.farhop.identity
 
 import android.content.Context
 import app.farhop.security.Crypto
-import app.farhop.security.KeystoreWrap
+import app.farhop.security.SecretBox
 import app.farhop.util.MeshLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,11 +17,11 @@ import kotlinx.serialization.cbor.Cbor
 import java.io.File
 
 /**
- * Persists the local identity as a Keystore-wrapped CBOR blob in app-private
- * storage. There is deliberately no export: identity recovery is a separate,
- * explicit flow (see docs/security.md, "Device replacement").
+ * Persists the local identity as a CBOR blob sealed by the vault (passcode +
+ * Keystore) in app-private storage. There is deliberately no export: identity
+ * recovery is a separate, explicit flow (see docs/security.md).
  */
-class IdentityStore(context: Context, private val keystore: KeystoreWrap) {
+class IdentityStore(context: Context, private val box: SecretBox) {
 
     @OptIn(ExperimentalSerializationApi::class)
     @Serializable
@@ -46,25 +46,35 @@ class IdentityStore(context: Context, private val keystore: KeystoreWrap) {
     val identity: StateFlow<LocalIdentity?> = _identity
 
     val current: LocalIdentity? get() = _identity.value
+    val exists: Boolean get() = file.exists()
 
     suspend fun load(): LocalIdentity? = mutex.withLock {
         _identity.value?.let { return it }
         withContext(Dispatchers.IO) {
             if (!file.exists()) return@withContext null
-            val plain = keystore.unwrap(file.readBytes(), AAD) ?: run {
-                MeshLog.e("identity blob failed to unwrap; keystore key may have been reset")
+            val plain = box.unwrap(file.readBytes(), AAD) ?: run {
+                MeshLog.e("identity blob failed to unwrap")
                 return@withContext null
             }
-            val blob = cbor.decodeFromByteArray(Blob.serializer(), plain)
-            val (kemPriv, kemPub) = if (blob.kemPriv != null && blob.kemPub != null) {
-                blob.kemPriv to blob.kemPub
-            } else {
-                Crypto.Kem.generate().let { it.priv to it.pub }
-            }
-            val id = LocalIdentity(blob.name, blob.signPriv, blob.signPub, blob.dhPriv, blob.dhPub, kemPriv, kemPub, blob.createdAt)
-            if (blob.kemPriv == null) persist(id) // upgrade v1 -> v2 on disk
-            id
+            decode(plain)?.also { if (it.second) persist(it.first) }?.first
         }.also { _identity.value = it }
+    }
+
+    /**
+     * Re-seals an identity written by an earlier build under [old] (the
+     * Keystore-only wrapper) with the vault. Returns false if nothing to migrate.
+     */
+    suspend fun migrateFrom(old: SecretBox): Boolean = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (!file.exists()) return@withContext false
+            val bytes = file.readBytes()
+            if (box.unwrap(bytes, AAD) != null) return@withContext true // already ours
+            val plain = old.unwrap(bytes, AAD) ?: return@withContext false
+            val (id, _) = decode(plain) ?: return@withContext false
+            persist(id)
+            _identity.value = id
+            true
+        }
     }
 
     suspend fun create(name: String): LocalIdentity = mutex.withLock {
@@ -84,9 +94,20 @@ class IdentityStore(context: Context, private val keystore: KeystoreWrap) {
         _identity.value = renamed
     }
 
+    /** Drops the in-memory identity (after a wipe). */
+    fun clear() { _identity.value = null }
+
+    /** Returns the identity and whether it was upgraded and should be re-persisted. */
+    private fun decode(plain: ByteArray): Pair<LocalIdentity, Boolean>? {
+        val blob = runCatching { cbor.decodeFromByteArray(Blob.serializer(), plain) }.getOrNull() ?: return null
+        val upgraded = blob.kemPriv == null || blob.kemPub == null
+        val (kemPriv, kemPub) = if (!upgraded) blob.kemPriv!! to blob.kemPub!! else Crypto.Kem.generate().let { it.priv to it.pub }
+        return LocalIdentity(blob.name, blob.signPriv, blob.signPub, blob.dhPriv, blob.dhPub, kemPriv, kemPub, blob.createdAt) to upgraded
+    }
+
     private suspend fun persist(id: LocalIdentity) = withContext(Dispatchers.IO) {
         val blob = Blob(2, id.name, id.signPriv, id.signPub, id.dhPriv, id.dhPub, id.createdAt, id.kemPriv, id.kemPub)
-        val wrapped = keystore.wrap(cbor.encodeToByteArray(Blob.serializer(), blob), AAD)
+        val wrapped = box.wrap(cbor.encodeToByteArray(Blob.serializer(), blob), AAD)
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeBytes(wrapped)
         if (!tmp.renameTo(file)) {

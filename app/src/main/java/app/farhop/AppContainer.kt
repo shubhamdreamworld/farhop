@@ -9,7 +9,9 @@ import app.farhop.data.db.MeshDatabase
 import app.farhop.identity.IdentityStore
 import app.farhop.mesh.MeshEngine
 import app.farhop.security.KeystoreWrap
+import app.farhop.security.Vault
 import app.farhop.transport.NearbyTransport
+import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,24 +20,58 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /**
  * Hand-wired dependency graph. Small enough that a DI framework would add more
  * build complexity than it removes; everything is a lazy singleton for the
- * process lifetime.
+ * process lifetime. Anything that touches stored data ([db], [identityStore])
+ * only works once the [vault] has been unlocked with the passcode.
  */
 class AppContainer(context: Context) {
     private val app = context.applicationContext
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** True while the activity is started; feeds the power policy. */
+    /** True while the activity is started; feeds the power policy and the auto-lock. */
     val appForeground = MutableStateFlow(false)
 
-    val identityKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_IDENTITY) }
-    val storageKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_STORAGE) }
-    val identityStore by lazy { IdentityStore(app, identityKeystore) }
+    val identityKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_IDENTITY) } // pre-passcode builds sealed the identity with this
+    val vaultKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_VAULT) }
+    val vault by lazy { Vault(app, vaultKeystore) }
+    val identityStore by lazy { IdentityStore(app, vault) }
     val settings by lazy { SettingsRepository(app) }
-    val db by lazy { MeshDatabase.build(app) }
+    val db by lazy { MeshDatabase.build(app, vault.databaseKey()) }
     val transport by lazy { NearbyTransport(app, scope) }
-    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, storageKeystore, localCaps = PttEngine.localCaps()) }
+    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, localCaps = PttEngine.localCaps()) }
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
-    val messages by lazy { MessagesRepository(db, storageKeystore, engine) }
+    val messages by lazy { MessagesRepository(db, vault, engine) }
+
+    /** Keystore level shown in Settings; the vault key is the one that matters now. */
+    fun keystoreLevel() = vaultKeystore.securityLevel()
+
+    /**
+     * First passcode. On an install that predates the passcode, the identity
+     * is re-sealed under the vault and the old, unencrypted database is thrown
+     * away (it cannot be opened by SQLCipher); contacts have to be re-added.
+     */
+    suspend fun createVault(passcode: String): Boolean {
+        val hadPlainDb = app.getDatabasePath(MeshDatabase.NAME).exists()
+        if (!vault.create(passcode)) return false
+        if (hadPlainDb) {
+            MeshLog.w("replacing pre-passcode database with an encrypted one")
+            app.deleteDatabase(MeshDatabase.NAME)
+        }
+        onUnlocked()
+        return true
+    }
+
+    /** After every successful unlock: make sure the identity is ours and loaded. */
+    suspend fun onUnlocked() {
+        identityStore.migrateFrom(identityKeystore)
+        identityStore.load()
+    }
+
+    /** Wipes everything and leaves the process in a state where exiting is the only sane next step. */
+    suspend fun eraseEverything() {
+        runCatching { engine.stop() }
+        vault.wipeAll()
+        identityStore.clear()
+    }
 }

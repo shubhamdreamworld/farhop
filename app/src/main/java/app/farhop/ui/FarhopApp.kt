@@ -82,8 +82,34 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    // Gate 1: the vault. No passcode yet → create one (onboarding, or an upgrade of an older install).
+    when (state.vault) {
+        app.farhop.security.Vault.State.NONE -> {
+            if (state.identityFileExists) {
+                app.farhop.ui.lock.SetPasscodeScreen(vm, upgrading = true, onDone = {})
+            } else {
+                OnboardingScreen(vm = vm, hasVault = false, onDone = {
+                    vm.finishOnboarding()
+                    if (Permissions.meshGranted(context)) MeshService.start(context)
+                })
+            }
+            return
+        }
+        app.farhop.security.Vault.State.LOCKED -> {
+            app.farhop.ui.lock.LockScreen(vm, onWiped = { restartFresh(context) })
+            return
+        }
+        app.farhop.security.Vault.State.UNLOCKED -> Unit
+    }
+
     if (!state.identityLoaded) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
+
+    // Gate 2: the screen lock (keys stay in memory, the mesh keeps running).
+    if (state.uiLocked) {
+        app.farhop.ui.lock.LockScreen(vm, onWiped = { restartFresh(context) })
         return
     }
 
@@ -91,6 +117,7 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
     if (needsOnboarding) {
         OnboardingScreen(
             vm = vm,
+            hasVault = true,
             onDone = {
                 vm.finishOnboarding()
                 if (Permissions.meshGranted(context)) MeshService.start(context)
@@ -169,6 +196,14 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
         }
         if (showBar) BottomBar(nav, state)
     }
+}
+
+/** After a wipe the in-memory singletons are stale; the only clean state is a new process. */
+fun restartFresh(context: android.content.Context) {
+    var c: android.content.Context? = context
+    while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+    (c as? android.app.Activity)?.finishAffinity()
+    android.os.Process.killProcess(android.os.Process.myPid())
 }
 
 private data class Tab(val route: Route, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)

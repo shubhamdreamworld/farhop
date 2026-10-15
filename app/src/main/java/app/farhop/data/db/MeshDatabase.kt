@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [
@@ -31,10 +32,20 @@ abstract class MeshDatabase : RoomDatabase() {
     abstract fun groups(): GroupDao
 
     companion object {
-        fun build(context: Context): MeshDatabase =
-            Room.databaseBuilder(context.applicationContext, MeshDatabase::class.java, "mesh.db")
-                // Pre-release: schema changes wipe local data rather than migrate.
+        const val NAME = "mesh.db"
+
+        /**
+         * Opens the SQLCipher-encrypted database with a key derived from the
+         * vault's data key. Every table — contacts, keys, groups, bundles — is
+         * ciphertext on disk; without the passcode the file is noise.
+         */
+        fun build(context: Context, key: ByteArray): MeshDatabase {
+            System.loadLibrary("sqlcipher")
+            return Room.databaseBuilder(context.applicationContext, MeshDatabase::class.java, NAME)
+                .openHelperFactory(SupportOpenHelperFactory(key))
+                // Pre-release: schema changes without an auto-migration wipe local data.
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+        }
     }
 }

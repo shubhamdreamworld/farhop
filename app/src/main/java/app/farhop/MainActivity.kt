@@ -12,6 +12,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import app.farhop.ui.FarhopApp
 import app.farhop.ui.theme.FarhopTheme
 
@@ -38,13 +40,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var stoppedAt = 0L
+
     override fun onStart() {
         super.onStart()
-        MeshApp.container(this).appForeground.value = true
+        val c = MeshApp.container(this)
+        c.appForeground.value = true
+        // Auto-lock: ask for the passcode again after being away for the configured time.
+        if (stoppedAt > 0 && c.vault.isUnlocked) {
+            lifecycleScope.launch {
+                val minutes = c.settings.current().lockAfterMinutes
+                if (System.currentTimeMillis() - stoppedAt >= minutes * 60_000L) c.vault.lockUi()
+            }
+        }
     }
 
     override fun onStop() {
         MeshApp.container(this).appForeground.value = false
+        stoppedAt = System.currentTimeMillis()
         super.onStop()
     }
 

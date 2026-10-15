@@ -18,7 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
  * [securityLevel] reports what this device actually provides so Settings can
  * show it honestly instead of claiming "hardware-backed" everywhere.
  */
-class KeystoreWrap(private val alias: String) {
+class KeystoreWrap(private val alias: String) : SecretBox {
 
     enum class Level { STRONGBOX, TEE, SOFTWARE, UNKNOWN }
 
@@ -42,7 +42,7 @@ class KeystoreWrap(private val alias: String) {
     }
 
     /** Output layout: 12-byte IV || ciphertext || 16-byte tag. */
-    fun wrap(plaintext: ByteArray, aad: ByteArray = EMPTY): ByteArray {
+    override fun wrap(plaintext: ByteArray, aad: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         if (aad.isNotEmpty()) cipher.updateAAD(aad)
@@ -51,7 +51,7 @@ class KeystoreWrap(private val alias: String) {
         return iv + ct
     }
 
-    fun unwrap(blob: ByteArray, aad: ByteArray = EMPTY): ByteArray? {
+    override fun unwrap(blob: ByteArray, aad: ByteArray): ByteArray? {
         if (blob.size < IV_BYTES + 16) return null
         return try {
             val cipher = Cipher.getInstance(TRANSFORM)
@@ -89,5 +89,7 @@ class KeystoreWrap(private val alias: String) {
 
         const val ALIAS_IDENTITY = "farhop.identity.v1"
         const val ALIAS_STORAGE = "farhop.storage.v1"
+        /** Wraps the vault's data key so it can only be unwrapped on this very phone. */
+        const val ALIAS_VAULT = "farhop.vault.v1"
     }
 }

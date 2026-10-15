@@ -62,6 +62,8 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
     var showAddFriend by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var changingPin by remember { mutableStateOf(false) }
+    var confirmErase by remember { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
     var advanced by remember { mutableStateOf(false) }
     val keystore = remember { vm.keystoreLevel() }
@@ -197,6 +199,27 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
             SectionLabel("Voice", Modifier.padding(top = 12.dp))
             VoiceCard(vm, s.voiceTextLanguage)
 
+            SectionLabel("Security", Modifier.padding(top = 12.dp))
+            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                Column {
+                    LinkRow("Change passcode", "Six digits. Five wrong tries in a row erase Farhop.") { changingPin = true }
+                    Hairline()
+                    LinkRow("Lock now", "Ask for the passcode the next time Farhop opens.") { vm.lockNow() }
+                    Hairline()
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("Ask for passcode after", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ModeChip("Right away", s.lockAfterMinutes == 0) { vm.setLockAfterMinutes(0) }
+                            ModeChip("5 min", s.lockAfterMinutes == 5) { vm.setLockAfterMinutes(5) }
+                            ModeChip("30 min", s.lockAfterMinutes == 30) { vm.setLockAfterMinutes(30) }
+                        }
+                    }
+                    Hairline()
+                    LinkRow("Erase everything", "Deletes identity, friends and messages; Farhop opens like a fresh install.") { confirmErase = true }
+                }
+            }
+
             SectionLabel("Privacy", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
                 Column {
@@ -223,6 +246,16 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
     if (showCode) state.identity?.let { MyCodeSheet(it) { showCode = false } }
     if (showAddFriend) app.farhop.ui.components.AddFriendSheet(container, state.identity) { showAddFriend = false }
     if (showStatus) app.farhop.ui.components.StatusSheet(s.statusText, onSet = { v -> uiScope.launch { container.messages.setStatus(v) } }) { showStatus = false }
+    if (changingPin) ChangePasscodeDialog(vm) { changingPin = false }
+    if (confirmErase) {
+        AlertDialog(
+            onDismissRequest = { confirmErase = false },
+            title = { Text("Erase everything?") },
+            text = { Text("Your identity, friends, groups and messages are deleted from this phone and cannot be recovered. Farhop will open like a fresh install.") },
+            confirmButton = { TextButton(onClick = { confirmErase = false; uiScope.launch { vm.eraseEverything(); app.farhop.ui.restartFresh(context) } }) { Text("Erase", color = m.danger) } },
+            dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } },
+        )
+    }
     if (renaming) {
         var name by remember { mutableStateOf(state.identity?.name ?: "") }
         AlertDialog(
@@ -371,6 +404,43 @@ private val COMMON_LANGUAGES = listOf(
     "en-US", "en-IN", "en-GB", "hi-IN", "bn-IN", "ta-IN", "te-IN", "mr-IN",
     "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ru-RU", "ja-JP", "ko-KR", "zh-CN", "id-ID", "ar",
 )
+
+@Composable
+private fun ChangePasscodeDialog(vm: MeshViewModel, onDismiss: () -> Unit) {
+    val m = MaterialTheme.farhop
+    val scope = rememberCoroutineScope()
+    var old by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val digits = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
+    val hide = androidx.compose.ui.text.input.PasswordVisualTransformation()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change passcode") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = old, onValueChange = { if (it.length <= 6) old = it.filter(Char::isDigit) }, label = { Text("Current passcode") }, singleLine = true, keyboardOptions = digits, visualTransformation = hide)
+                OutlinedTextField(value = new, onValueChange = { if (it.length <= 6) new = it.filter(Char::isDigit) }, label = { Text("New passcode (6 digits)") }, singleLine = true, keyboardOptions = digits, visualTransformation = hide)
+                OutlinedTextField(value = again, onValueChange = { if (it.length <= 6) again = it.filter(Char::isDigit) }, label = { Text("New passcode again") }, singleLine = true, keyboardOptions = digits, visualTransformation = hide)
+                if (error != null) Text(error!!, color = m.danger, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && old.length == 6 && new.length == 6 && again.length == 6, onClick = {
+                if (new != again) { error = "The new passcodes don't match."; return@TextButton }
+                busy = true
+                scope.launch {
+                    val ok = vm.changePasscode(old, new)
+                    busy = false
+                    if (ok) onDismiss() else error = "Current passcode is wrong."
+                }
+            }) { Text(if (busy) "Working…" else "Change", color = m.signal) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
 
 @Composable
 private fun LinkRow(title: String, body: String, onClick: () -> Unit) {

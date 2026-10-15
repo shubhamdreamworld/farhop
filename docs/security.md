@@ -37,8 +37,11 @@ rooted or malware-infected phone, or any claim before an independent review.
 | Hop/time/copies manipulation | `hops ≤ maxHops ≤ 16`, `copies ∈ 1..8`, future `created` rejected beyond 6 h skew, `expires` inside the AAD, probe epoch within ±2 | `BundleCodec.isWellFormed`, `MeshEngine.onProbe` |
 | Message sizes leak content type | payload padded to 256…16384 B buckets inside the AEAD | `BundleCodec.padded` |
 | Malformed packets | CBOR decode in try/catch, size caps before decode, all key/sig/tag lengths checked before any crypto; parse before forward | `Wire.decode`, `isWellFormed` |
-| Private keys on disk | identity blob (incl. ML-KEM key) wrapped by Android Keystore AES-GCM; chain keys wrapped by a second Keystore key; Settings shows the real security level | `KeystoreWrap`, `IdentityStore`, `SessionChains` |
-| Message history on disk | bodies encrypted at rest with the storage Keystore key | `MessagesRepository`, `MessageEntity.bodyEnc` |
+| Phone stolen, extracted or imaged | **Vault**: passcode → Argon2id (64 MiB, 3 passes) → KEK; the random data key (DEK) is sealed by the KEK *and* by a hardware-bound Keystore key, so it needs both this phone and the passcode. The whole Room database is SQLCipher-encrypted (AES-256-CBC + HMAC-SHA512) under HKDF(DEK); the identity file, chain keys and message bodies are sealed under a second HKDF(DEK) key. Without the passcode the files are noise, and off-device brute force is impossible | `Vault`, `MeshDatabase.build`, `IdentityStore`, `SessionChains` |
+| Passcode guessing on the device | 5 misses in a row erase everything (identity, DB, settings, cache); the counter persists across process kills; 30 s / 60 s delays after the 3rd / 4th miss; trivial passcodes (111111, 123456…) refused | `Vault.unlock`, `LockScreen`, `SetPasscodeScreen` |
+| Someone picks up the unlocked phone | screen lock after a configurable idle time (default 5 min; "Right away" available) and "Lock now"; the mesh keeps running underneath, keys stay in RAM | `MainActivity.onStart`, `Vault.lockUi` |
+| Private keys on disk | identity blob (incl. ML-KEM key) sealed by the vault; pre-passcode installs are migrated from the old Keystore-only wrapper on first unlock | `IdentityStore.migrateFrom` |
+| Message history on disk | SQLCipher database + per-body sealing under the vault field key | `MessagesRepository`, `MessageEntity.bodyEnc` |
 | Backups / device transfer | `allowBackup=false`, data-extraction rules exclude everything | `AndroidManifest`, `data_extraction_rules.xml` |
 | Notifications | default "New message" with no sender; requests are silent and generic | `MeshService.notifyIncoming` |
 | Screenshots | optional `FLAG_SECURE` | `MainActivity` |
@@ -47,6 +50,15 @@ rooted or malware-infected phone, or any claim before an independent review.
 | Cloned identity | a Hello carrying our own signing key is refused | `MeshEngine.onHelloFrame` |
 | Blocked peers | links refused at Hello; bundles from them dropped at delivery; no presence tags announced for them | `MeshEngine` |
 | Battery-drain attack (keep me scanning) | discovery is duty-cycled by the power policy regardless of what peers do; a found peer only resets the stretch, it cannot force continuous scanning | `PowerPolicy`, `MeshEngine.powerLoop` |
+
+## What the passcode does *not* do
+
+- A forgotten passcode is unrecoverable by design; the only path is erase.
+- After a reboot the mesh cannot run until the passcode has been entered once
+  (the keys are not on disk in usable form). While the process lives, keys
+  are in RAM: a rooted, running phone can still read them, as with any messenger.
+- Android's own lock screen and verified boot are still the first line; the
+  vault assumes the device may be imaged.
 
 ## Known gaps (ordered by priority)
 

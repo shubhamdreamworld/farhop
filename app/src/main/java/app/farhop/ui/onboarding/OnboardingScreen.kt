@@ -78,8 +78,9 @@ import kotlinx.coroutines.launch
  * touches the network; the mesh starts only after the last step.
  */
 @Composable
-fun OnboardingScreen(vm: MeshViewModel, onDone: () -> Unit) {
-    var step by remember { mutableIntStateOf(0) }
+fun OnboardingScreen(vm: MeshViewModel, hasVault: Boolean, onDone: () -> Unit) {
+    // Passcode first (it seals everything else), unless this phone already has one.
+    var step by remember { mutableIntStateOf(if (hasVault) 1 else 0) }
     var identity by remember { mutableStateOf<LocalIdentity?>(null) }
     val m = MaterialTheme.farhop
 
@@ -104,9 +105,10 @@ fun OnboardingScreen(vm: MeshViewModel, onDone: () -> Unit) {
             label = "onboarding",
         ) { s ->
             when (s) {
-                0 -> NameStep(onCreated = { identity = it; step = 1 }, vm = vm)
-                1 -> KeysStep(identity, onNext = { step = 2 })
-                2 -> VisibilityStep(vm = vm, onNext = { step = 3 })
+                0 -> app.farhop.ui.lock.SetPasscodeScreen(vm, upgrading = false, onDone = { step = 1 })
+                1 -> NameStep(onCreated = { identity = it; step = 2 }, vm = vm)
+                2 -> KeysStep(identity, onNext = { step = 3 })
+                3 -> VisibilityStep(vm = vm, onNext = { step = 4 })
                 else -> PermissionsStep(onDone = onDone)
             }
         }

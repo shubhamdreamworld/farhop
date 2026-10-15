@@ -59,16 +59,21 @@ class MeshService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                MeshApp.container(this).engine.stop()
+                MeshApp.container(this).let { if (it.vault.isUnlocked) it.engine.stop() }
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_BOOST -> {
-                MeshApp.container(this).engine.boost()
+                MeshApp.container(this).let { if (it.vault.isUnlocked) it.engine.boost() }
                 return START_STICKY
             }
         }
         val container = MeshApp.container(this)
+        if (!container.vault.isUnlocked) {
+            // After a reboot the keys are gone until the passcode is entered; nothing to run yet.
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startForegroundCompat(buildServiceNotification())
         registerPowerInputs(container)
         container.engine.start()

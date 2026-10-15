@@ -20,3 +20,7 @@
     public static int v(...);
     public static int d(...);
 }
+
+# SQLCipher loads its native library by name and uses JNI callbacks.
+-keep class net.zetetic.database.** { *; }
+-keep class net.sqlcipher.** { *; }

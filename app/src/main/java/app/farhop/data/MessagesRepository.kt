@@ -12,7 +12,7 @@ import app.farhop.identity.NodeId
 import app.farhop.mesh.MeshEngine
 import app.farhop.protocol.ContactCard
 import app.farhop.security.Crypto
-import app.farhop.security.KeystoreWrap
+import app.farhop.security.SecretBox
 import app.farhop.util.toHex
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -60,7 +60,7 @@ data class Conversation(
 /** Read side for the UI; decrypts bodies with the storage key on the way out. */
 class MessagesRepository(
     private val db: MeshDatabase,
-    private val storage: KeystoreWrap,
+    private val storage: SecretBox,
     private val engine: MeshEngine,
 ) {
     fun conversations(): Flow<List<Conversation>> =
