@@ -65,6 +65,18 @@ import app.farhop.ui.components.EmptyState
 import app.farhop.ui.components.MeshHeader
 import app.farhop.ui.components.SignalRings
 import app.farhop.ui.theme.farhop
+import app.farhop.ui.theme.LocalReducedMotion
+import app.farhop.ui.components.OnAccentInk
+import app.farhop.ui.components.glow
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -131,10 +143,12 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                 val live = links.any { it.nodeId == c.nodeId }
                 Row(
                     Modifier
+                        .then(if (isSel) Modifier.glow(m.signal, radius = 4.dp, alpha = 0.3f) else Modifier)
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (isSel) m.signal.copy(alpha = 0.16f) else m.surface2)
-                        .border(1.dp, if (isSel) m.signal else m.line, RoundedCornerShape(999.dp))
+                        .border(1.dp, if (isSel) m.signal else m.lineBright, RoundedCornerShape(999.dp))
                         .clickable { selected = c.nodeId }
+                        .heightIn(min = 48.dp)
                         .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -184,6 +198,11 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
             val pressed = mode == PttEngine.Mode.TALKING || mode == PttEngine.Mode.RECORDING
             val pressScale by animateFloatAsState(if (pressed) 1.08f else 1f, animationSpec = spring(dampingRatio = 0.6f), label = "press")
 
+            // Zello-style ring: the colour is the state, and while you hold the button a second ring pulses outward.
+            val reduced = LocalReducedMotion.current
+            val pulseT = rememberInfiniteTransition(label = "ptt")
+            val pulseAnim by pulseT.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "pulse")
+            val pulse = if (reduced) 0.5f else pulseAnim
             Box(Modifier.size(300.dp), contentAlignment = Alignment.Center) {
                 SignalRings(
                     Modifier.size(300.dp).scale(1f + level * 0.08f),
@@ -197,11 +216,20 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                         .size(190.dp + (70.dp * level))
                         .background(accent.copy(alpha = if (mode == PttEngine.Mode.IDLE) 0.04f else 0.14f), CircleShape),
                 )
+                if (pressed) {
+                    Box(
+                        Modifier.size(176.dp).drawBehind {
+                            val r = size.minDimension / 2f * (1.02f + 0.22f * pulse)
+                            drawCircle(accent.copy(alpha = (1f - pulse) * 0.7f), radius = r, style = Stroke(3.dp.toPx()))
+                        },
+                    )
+                }
                 // The button
                 Box(
                     Modifier
                         .size(176.dp)
                         .scale(pressScale)
+                        .then(if (mode != PttEngine.Mode.IDLE) Modifier.glow(accent, radius = 18.dp, alpha = 0.5f) else Modifier)
                         .clip(CircleShape)
                         .background(
                             when (mode) {
@@ -211,7 +239,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                                 PttEngine.Mode.IDLE -> Brush.radialGradient(listOf(m.surface4, m.surface3))
                             },
                         )
-                        .border(2.dp, if (mode == PttEngine.Mode.IDLE) m.line else Color.White.copy(alpha = 0.35f), CircleShape)
+                        .border(3.dp, if (mode == PttEngine.Mode.IDLE) m.lineBright else accent, CircleShape)
                         .pointerInput(targetContact?.nodeId, targetLink?.endpointId, micOk, canRecordForText, transcribing) {
                             detectTapGestures(
                                 onPress = {
@@ -238,7 +266,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                     Icon(
                         if (mode == PttEngine.Mode.RECEIVING) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
                         contentDescription = "Push to talk",
-                        tint = if (mode == PttEngine.Mode.IDLE) m.textMuted else Color(0xFF0B1220),
+                        tint = if (mode == PttEngine.Mode.IDLE) m.textMuted else OnAccentInk,
                         modifier = Modifier.size(56.dp),
                     )
                 }
@@ -276,9 +304,10 @@ fun TalkScreen(container: AppContainer, state: MeshUiState) {
                         .padding(top = 8.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(m.surface2)
-                        .border(1.dp, m.line, RoundedCornerShape(999.dp))
+                        .border(1.dp, m.signal.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
                         .clickable { scope.launch { ptt.sendLastBurstAsText() } }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = m.signal, modifier = Modifier.size(16.dp))

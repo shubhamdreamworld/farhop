@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -34,6 +35,8 @@ import app.farhop.security.Vault
 import app.farhop.ui.MeshViewModel
 import app.farhop.ui.components.PinPad
 import app.farhop.ui.components.SignalRings
+import app.farhop.ui.components.glow
+import app.farhop.ui.components.voidBackground
 import app.farhop.ui.theme.farhop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,7 +89,7 @@ fun LockScreen(vm: MeshViewModel, onWiped: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(0f to (if (m.isDark) Color(0xFF13233D) else Color(0xFFE6F6F2)), 0.5f to MaterialTheme.colorScheme.background))
+            .voidBackground(MaterialTheme.colorScheme.background, m.signal, m.isDark)
             .systemBarsPadding(),
     ) {
         Column(
@@ -96,7 +99,7 @@ fun LockScreen(vm: MeshViewModel, onWiped: () -> Unit) {
         ) {
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
                 SignalRings(Modifier.size(96.dp), rings = 3, active = !waiting)
-                Box(Modifier.size(18.dp).background(m.signal, CircleShape))
+                Box(Modifier.size(18.dp).glow(if (waiting) m.danger else m.signal, radius = 10.dp, alpha = 0.6f).background(if (waiting) m.danger else m.signal, CircleShape))
             }
             Spacer(Modifier.height(24.dp))
             Text("Enter your passcode", style = MaterialTheme.typography.headlineSmall)
@@ -114,7 +117,7 @@ fun LockScreen(vm: MeshViewModel, onWiped: () -> Unit) {
             Spacer(Modifier.height(32.dp))
             PinPad(value = pin, onChange = { pin = it }, enabled = !busy && !waiting, shakeKey = shake)
             Spacer(Modifier.height(8.dp))
-            TextButton(onClick = { confirmErase = true }) { Text("Forgot it? Erase and start over", color = m.textFaint) }
+            TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { confirmErase = true }) { Text("Forgot it? Erase and start over", color = m.textFaint) }
         }
     }
 
@@ -161,7 +164,7 @@ fun SetPasscodeScreen(vm: MeshViewModel, upgrading: Boolean, onDone: () -> Unit)
         }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
+    Box(Modifier.fillMaxSize().voidBackground(MaterialTheme.colorScheme.background, m.signal, m.isDark).systemBarsPadding()) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

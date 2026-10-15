@@ -59,6 +59,12 @@ import app.farhop.ui.onboarding.OnboardingScreen
 import app.farhop.ui.settings.SettingsScreen
 import app.farhop.ui.talk.TalkScreen
 import app.farhop.ui.theme.farhop
+import app.farhop.ui.components.OnAccentInk
+import app.farhop.ui.components.glow
+import app.farhop.ui.components.voidBackground
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.Brush
 import kotlinx.serialization.Serializable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -148,7 +154,8 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val mx = MaterialTheme.farhop
+    Column(Modifier.fillMaxSize().voidBackground(MaterialTheme.colorScheme.background, mx.signal, mx.isDark)) {
         Box(Modifier.weight(1f)) {
             NavHost(
                 navController = nav,
@@ -221,13 +228,13 @@ private fun BottomBar(nav: NavHostController, state: MeshUiState) {
     val backStack by nav.currentBackStackEntryAsState()
     val dest = backStack?.destination
     val m = MaterialTheme.farhop
-    Column(Modifier.fillMaxWidth().background(m.surface2)) {
-        app.farhop.ui.components.Hairline()
+    Column(Modifier.fillMaxWidth().background(m.surface2.copy(alpha = 0.96f))) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(m.line, m.signal.copy(alpha = 0.45f), m.line))))
         Row(
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEach { tab ->
@@ -254,18 +261,20 @@ private fun BottomBar(nav: NavHostController, state: MeshUiState) {
                                 restoreState = true
                             }
                         }
+                        .heightIn(min = 52.dp)
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val tint = if (selected) m.signal else m.textMuted
                     Box(
                         Modifier
+                            .then(if (selected) Modifier.glow(m.signal, radius = 6.dp, alpha = 0.35f) else Modifier)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) m.signal.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .background(if (selected) m.signal.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent)
                             .padding(horizontal = 18.dp, vertical = 4.dp),
                     ) {
                         BadgedBox(badge = {
-                            if (badge > 0) Badge(containerColor = if (tab.route == Route.Chats) m.signal else m.verified, contentColor = androidx.compose.ui.graphics.Color(0xFF0B1220)) {
+                            if (badge > 0) Badge(containerColor = if (tab.route == Route.Chats) m.signal else m.verified, contentColor = OnAccentInk) {
                                 Text(badge.toString())
                             }
                         }) {

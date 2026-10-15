@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.farhop.ui.components.GlassCard
 import app.farhop.ui.components.SectionLabel
+import app.farhop.ui.components.SubScreenBar
+import androidx.compose.foundation.border
 import app.farhop.ui.theme.farhop
 import app.farhop.util.ShareApp
 
@@ -51,13 +53,7 @@ fun HelpScreen(onBack: () -> Unit) {
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 4.dp, end = 16.dp, top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
-            Text("How to use Farhop", style = MaterialTheme.typography.headlineSmall)
-        }
+        SubScreenBar(title = "How to use Farhop", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 "Farhop lets phones talk to each other directly — no SIM, no Wi-Fi network, no internet. Here's everything you need, in order.",
@@ -110,7 +106,7 @@ private fun Step(n: Int, icon: ImageVector, title: String, body: String) {
     val m = MaterialTheme.farhop
     GlassCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.size(40.dp).background(m.signal.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).background(m.signal.copy(alpha = 0.16f), CircleShape).border(1.dp, m.signal.copy(alpha = 0.4f), CircleShape), contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, tint = m.signal, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(14.dp))

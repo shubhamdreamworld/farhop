@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -74,6 +75,9 @@ import app.farhop.ui.components.formatRelative
 import app.farhop.ui.components.initials
 import app.farhop.ui.qr.Qr
 import app.farhop.ui.theme.farhop
+import app.farhop.ui.theme.LocalReducedMotion
+import app.farhop.ui.components.OnAccentInk
+import app.farhop.ui.components.glow
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
@@ -108,7 +112,8 @@ fun NearbyScreen(
                 trailing = {
                     Box(
                         Modifier
-                            .size(40.dp)
+                            .size(44.dp)
+                            .glow(m.signal, radius = 6.dp, alpha = 0.45f)
                             .clip(CircleShape)
                             .background(m.signal)
                             .clickable { showAddFriend = true },
@@ -125,7 +130,7 @@ fun NearbyScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "radar") {
-                    Radar(state, byNode, Modifier.fillMaxWidth().height(290.dp).padding(bottom = 8.dp))
+                    Radar(state, byNode, Modifier.fillMaxWidth().height(300.dp).padding(bottom = 8.dp), onOpenChat = onOpenChat, onOpenContact = onOpenContact)
                 }
 
                 // Privacy posture: by default strangers see only random presence tags.
@@ -173,7 +178,7 @@ fun NearbyScreen(
                 val hidden = state.anonymousLinks.size
                 if (hidden > 0) {
                     item(key = "hidden") {
-                        GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp), tone = m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f)) {
+                        GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp), tone = m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f), accent = m.queued) {
                             Column {
                                 Text(
                                     if (hidden == 1) "1 Farhop phone is nearby but hidden" else "$hidden Farhop phones are nearby but hidden",
@@ -299,74 +304,119 @@ fun NearbyScreen(
 }
 
 /**
- * The radar: you in the centre, linked phones on the inner ring, phones still
- * connecting on the outer ring. Positions are stable per endpoint so nodes do
- * not jump around as the list changes.
+ * The radar: you in the centre. Friends orbit bright on the inner ring,
+ * recognised-but-not-yet-friends medium, relay-only links dim amber further
+ * out, phones still connecting on the rim. Dots drift one orbit per minute so
+ * the picture reads as live; positions are stable per endpoint so nothing
+ * jumps when the list changes. Tapping a dot opens that person.
  */
 @Composable
-private fun Radar(state: MeshUiState, byNode: Map<String, ContactEntity>, modifier: Modifier) {
+private fun Radar(
+    state: MeshUiState,
+    byNode: Map<String, ContactEntity>,
+    modifier: Modifier,
+    onOpenChat: (String) -> Unit,
+    onOpenContact: (String) -> Unit,
+) {
     val m = MaterialTheme.farhop
+    val reduced = LocalReducedMotion.current
     val transition = rememberInfiniteTransition(label = "radar")
-    val sweep by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
+    val sweepAnim by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
+    val orbitAnim by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Restart), label = "orbit")
+    val active = state.running
+    val sweep = if (reduced || !active) 0f else sweepAnim
+    val orbit = if (reduced) 0f else orbitAnim
     val ringColor = m.line
     val signal = m.signal
     val queued = m.queued
-    val active = state.running
+    val bg = MaterialTheme.colorScheme.background
 
-    GlassCard(modifier, padding = PaddingValues(0.dp)) {
+    GlassCard(modifier, padding = PaddingValues(0.dp), accent = if (active) signal else null) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val w = maxWidth
             val h = maxHeight
             val cx = w / 2
             val cy = h / 2
-            val rInner = minOf(w, h) * 0.26f
-            val rOuter = minOf(w, h) * 0.42f
+            val minDim = minOf(w, h)
+            val rInner = minDim * 0.24f
+            val rMid = minDim * 0.34f
+            val rOuter = minDim * 0.44f
 
             Canvas(Modifier.fillMaxSize()) {
                 val c = Offset(size.width / 2, size.height / 2)
-                val minDim = size.minDimension
-                for (f in listOf(0.14f, 0.26f, 0.42f)) {
-                    drawCircle(ringColor, radius = minDim * f, center = c, style = Stroke(1.dp.toPx()))
+                val md = size.minDimension
+                // Faint grid: rings + cross-hairs.
+                for (f in listOf(0.12f, 0.24f, 0.34f, 0.44f)) {
+                    drawCircle(ringColor, radius = md * f, center = c, style = Stroke(1.dp.toPx()))
                 }
-                drawLine(ringColor, Offset(c.x, c.y - minDim * 0.42f), Offset(c.x, c.y + minDim * 0.42f), strokeWidth = 1.dp.toPx())
-                drawLine(ringColor, Offset(c.x - minDim * 0.42f, c.y), Offset(c.x + minDim * 0.42f, c.y), strokeWidth = 1.dp.toPx())
+                drawLine(ringColor, Offset(c.x, c.y - md * 0.44f), Offset(c.x, c.y + md * 0.44f), strokeWidth = 1.dp.toPx())
+                drawLine(ringColor, Offset(c.x - md * 0.44f, c.y), Offset(c.x + md * 0.44f, c.y), strokeWidth = 1.dp.toPx())
+                // Tick marks on the rim, every 30 degrees.
+                for (i in 0 until 12) {
+                    val a = Math.toRadians(i * 30.0)
+                    val r1 = md * 0.44f
+                    val r2 = md * 0.46f
+                    drawLine(ringColor, Offset(c.x + r1 * cos(a).toFloat(), c.y + r1 * sin(a).toFloat()), Offset(c.x + r2 * cos(a).toFloat(), c.y + r2 * sin(a).toFloat()), strokeWidth = 1.dp.toPx())
+                }
                 if (active) {
                     rotate(sweep, pivot = c) {
                         drawArc(
-                            brush = Brush.sweepGradient(0f to Color.Transparent, 0.82f to Color.Transparent, 1f to signal.copy(alpha = 0.35f), center = c),
+                            brush = Brush.sweepGradient(0f to Color.Transparent, 0.80f to Color.Transparent, 1f to signal.copy(alpha = 0.40f), center = c),
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = true,
-                            topLeft = Offset(c.x - minDim * 0.42f, c.y - minDim * 0.42f),
-                            size = androidx.compose.ui.geometry.Size(minDim * 0.84f, minDim * 0.84f),
+                            topLeft = Offset(c.x - md * 0.44f, c.y - md * 0.44f),
+                            size = androidx.compose.ui.geometry.Size(md * 0.88f, md * 0.88f),
                         )
                     }
                 }
-                drawCircle(signal.copy(alpha = 0.18f), radius = 18.dp.toPx(), center = c)
+                // You: a glowing core.
+                drawCircle(Brush.radialGradient(0f to signal.copy(alpha = if (active) 0.45f else 0.15f), 1f to Color.Transparent, center = c, radius = 26.dp.toPx()), radius = 26.dp.toPx(), center = c)
                 drawCircle(if (active) signal else ringColor, radius = 7.dp.toPx(), center = c)
+                drawCircle(bg, radius = 2.5.dp.toPx(), center = c)
             }
 
-            // Linked peers on the inner ring.
-            state.authenticatedLinks.forEachIndexed { i, link ->
-                val angle = angleFor(link.endpointId, i, state.authenticatedLinks.size)
+            // Linked peers: friends bright on the inner ring, recognised contacts medium on the middle ring.
+            val linked = state.authenticatedLinks
+            linked.forEachIndexed { i, link ->
                 val c = link.nodeId?.let { byNode[it] }
+                val friend = link.friend || c?.mutual == true
+                val angle = angleFor(link.endpointId, i, linked.size) + Math.toRadians(orbit.toDouble()).toFloat()
+                val r = if (friend) rInner else rMid
+                val sz = if (friend) 44.dp else 32.dp
                 Node(
                     label = c?.name ?: link.peerName ?: "?",
                     color = avatarColor(c?.hue ?: 180f, m.isDark),
-                    ring = signal,
-                    modifier = Modifier.offset(x = cx + rInner * cos(angle) - 22.dp, y = cy + rInner * sin(angle) - 22.dp),
+                    ring = if (friend) signal else m.lineBright,
+                    bright = friend,
+                    size = sz,
+                    modifier = Modifier.offset(x = cx + r * cos(angle) - sz / 2, y = cy + r * sin(angle) - sz / 2),
+                    onClick = { link.nodeId?.let { if (friend && c?.blocked != true) onOpenChat(it) else onOpenContact(it) } },
                 )
             }
-            // Connecting endpoints on the outer ring.
-            val pending = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.let { l -> !l.authenticated && !l.anonymous } == true }
-            pending.forEachIndexed { i, ep ->
-                val angle = angleFor(ep.id, i, pending.size)
+            // Relay-only links: dim amber dots on the middle ring, offset so they never sit on a friend.
+            val anon = state.anonymousLinks
+            anon.forEachIndexed { i, link ->
+                val angle = angleFor(link.endpointId, i, anon.size) + Math.toRadians(orbit.toDouble() + 17.0).toFloat()
                 Box(
                     Modifier
-                        .offset(x = cx + rOuter * cos(angle) - 7.dp, y = cy + rOuter * sin(angle) - 7.dp)
-                        .size(14.dp)
+                        .offset(x = cx + rMid * cos(angle) - 6.dp, y = cy + rMid * sin(angle) - 6.dp)
+                        .size(12.dp)
+                        .background(queued.copy(alpha = 0.45f), CircleShape)
+                        .border(1.dp, queued.copy(alpha = 0.6f), CircleShape),
+                )
+            }
+            // Connecting endpoints on the rim.
+            val pending = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.let { l -> !l.authenticated && !l.anonymous } == true }
+            pending.forEachIndexed { i, ep ->
+                val angle = angleFor(ep.id, i, pending.size) + Math.toRadians(orbit.toDouble()).toFloat()
+                Box(
+                    Modifier
+                        .offset(x = cx + rOuter * cos(angle) - 6.dp, y = cy + rOuter * sin(angle) - 6.dp)
+                        .size(12.dp)
+                        .glow(queued, radius = 3.dp, alpha = 0.5f)
                         .background(queued.copy(alpha = 0.9f), CircleShape)
-                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
+                        .border(2.dp, bg, CircleShape),
                 )
             }
 
@@ -374,7 +424,22 @@ private fun Radar(state: MeshUiState, byNode: Map<String, ContactEntity>, modifi
                 Pill(text = "You", color = signal, filled = true, onColor = m.onSignal)
                 if (state.settings.relayEnabled) Pill(text = "Relaying", color = queued, icon = Icons.Rounded.AltRoute)
             }
+            // Legend, so the dots never need explaining.
+            Column(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                LegendRow("Friends", signal, 1f)
+                LegendRow("Known", m.lineBright, 1f)
+                LegendRow("Relay only", queued, 0.6f)
+            }
         }
+    }
+}
+
+@Composable
+private fun LegendRow(text: String, color: Color, alpha: Float) {
+    val m = MaterialTheme.farhop
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = m.textFaint)
+        Box(Modifier.size(7.dp).background(color.copy(alpha = alpha), CircleShape))
     }
 }
 
@@ -386,15 +451,18 @@ private fun angleFor(id: String, index: Int, count: Int): Float {
 }
 
 @Composable
-private fun Node(label: String, color: Color, ring: Color, modifier: Modifier) {
+private fun Node(label: String, color: Color, ring: Color, bright: Boolean, size: androidx.compose.ui.unit.Dp, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier
-            .size(44.dp)
-            .background(color, CircleShape)
-            .border(2.dp, ring, CircleShape),
+            .then(if (bright) Modifier.glow(ring, radius = 8.dp, alpha = 0.55f) else Modifier)
+            .size(size)
+            .clip(CircleShape)
+            .background(if (bright) color else color.copy(alpha = 0.7f))
+            .border(if (bright) 2.dp else 1.dp, ring, CircleShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials(label), style = MaterialTheme.typography.labelLarge, color = Color(0xFF0B1220), fontWeight = FontWeight.Bold)
+        Text(initials(label), style = if (bright) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelSmall, color = OnAccentInk, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -415,8 +483,9 @@ private fun PeerRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(m.surface2)
-            .border(1.dp, m.line, RoundedCornerShape(18.dp))
+            .border(1.dp, if (live) m.signal.copy(alpha = 0.35f) else m.line, RoundedCornerShape(18.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLong)
+            .heightIn(min = 64.dp)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

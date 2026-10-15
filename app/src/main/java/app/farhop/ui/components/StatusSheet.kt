@@ -1,7 +1,9 @@
 package app.farhop.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +42,7 @@ import app.farhop.ui.theme.farhop
 fun StatusSheet(current: String, onSet: (String) -> Unit, onDismiss: () -> Unit) {
     val m = MaterialTheme.farhop
     var text by remember { mutableStateOf(current) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2, dragHandle = { SheetHandle() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
             Text("Your status", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(4.dp))
@@ -54,10 +56,13 @@ fun StatusSheet(current: String, onSet: (String) -> Unit, onDismiss: () -> Unit)
                         style = MaterialTheme.typography.labelLarge,
                         color = if (selected) m.onSignal else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
+                            .then(if (selected) Modifier.glow(m.signal, radius = 4.dp, alpha = 0.35f) else Modifier)
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) m.signal else m.surface3)
+                            .border(1.dp, if (selected) m.signal else m.lineBright, RoundedCornerShape(999.dp))
                             .clickable { text = p }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .heightIn(min = 44.dp)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -86,3 +91,14 @@ fun StatusSheet(current: String, onSet: (String) -> Unit, onDismiss: () -> Unit)
 }
 
 private val PRESETS = listOf("🟢 Available", "🔴 Busy", "🌙 Away", "🚶 On the move")
+
+/** Sheet grab handle in the accent colour, so every sheet reads as part of the same HUD. */
+@Composable
+fun SheetHandle() {
+    val m = MaterialTheme.farhop
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(999.dp)).background(m.signal.copy(alpha = 0.6f)),
+        )
+    }
+}
