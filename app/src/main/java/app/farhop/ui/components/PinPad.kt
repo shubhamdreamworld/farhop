@@ -2,6 +2,7 @@ package app.farhop.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,11 +61,14 @@ fun PinPad(
             modifier = Modifier.offset { IntOffset(shake.value.roundToInt(), 0) },
         ) {
             repeat(length) { i ->
+                val filled = i < value.length
                 Box(
                     Modifier
                         .size(16.dp)
+                        .then(if (filled) Modifier.glow(m.signal, radius = 5.dp, alpha = 0.5f) else Modifier)
                         .clip(CircleShape)
-                        .background(if (i < value.length) m.signal else m.surface4),
+                        .background(if (filled) m.signal else m.surface4)
+                        .border(1.dp, if (filled) m.signal else m.lineBright, CircleShape),
                 )
             }
         }
@@ -79,6 +83,7 @@ fun PinPad(
                             .size(74.dp)
                             .clip(CircleShape)
                             .background(if (k == "⌫") androidx.compose.ui.graphics.Color.Transparent else m.surface3)
+                            .border(1.dp, if (k == "⌫") androidx.compose.ui.graphics.Color.Transparent else m.lineBright, CircleShape)
                             .clickable(enabled = enabled) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (k == "⌫") onChange(value.dropLast(1))

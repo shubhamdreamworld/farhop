@@ -3,7 +3,9 @@ package app.farhop.ui.components
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,7 +59,7 @@ fun MeshHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.headlineMedium)
+                Text(title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
                 if (subtitle != null) Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -80,8 +82,11 @@ fun MeshHeader(
             }
             Row(
                 Modifier
+                    .then(if (active && color == m.signal) Modifier.glow(color, radius = 4.dp, alpha = 0.3f) else Modifier)
                     .clip(RoundedCornerShape(999.dp))
                     .background(m.surface3)
+                    .border(1.dp, if (active) color.copy(alpha = 0.45f) else m.line, RoundedCornerShape(999.dp))
+                    .heightIn(min = 40.dp)
                     .clickable {
                         if (state.running) {
                             MeshService.stop(context)
@@ -91,7 +96,7 @@ fun MeshHeader(
                             launcher.launch(Permissions.mesh().toTypedArray())
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

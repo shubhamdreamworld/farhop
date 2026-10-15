@@ -70,6 +70,12 @@ import app.farhop.ui.components.GlassCard
 import app.farhop.ui.components.Hairline
 import app.farhop.ui.components.Pill
 import app.farhop.ui.components.SectionLabel
+import app.farhop.ui.components.SheetHandle
+import app.farhop.ui.components.SubScreenBar
+import app.farhop.ui.components.glowShadow
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.Brush
 import app.farhop.ui.qr.Qr
 import app.farhop.ui.theme.farhop
 import app.farhop.util.groupedFingerprint
@@ -97,12 +103,7 @@ fun ContactScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Row(
-                Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 4.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
-            }
+            SubScreenBar(title = "", onBack = onBack)
             val c = contact
             if (c == null) return@Column
 
@@ -159,7 +160,7 @@ fun ContactScreen(
 
                 SectionLabel("Their fingerprint", Modifier.align(Alignment.Start))
                 Spacer(Modifier.height(8.dp))
-                GlassCard(Modifier.fillMaxWidth()) {
+                GlassCard(Modifier.fillMaxWidth(), accent = if (c.verified) m.verified else null) {
                     Column {
                         Text(
                             NodeId.fingerprint(c.signPub).groupedFingerprint(),
@@ -254,7 +255,9 @@ private fun ActionTile(icon: ImageVector, label: String, modifier: Modifier, onC
         modifier
             .clip(RoundedCornerShape(18.dp))
             .background(m.surface2)
+            .border(1.dp, Brush.verticalGradient(0f to m.signal.copy(alpha = 0.45f), 0.3f to m.line, 1f to m.line), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
+            .heightIn(min = 64.dp)
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -268,7 +271,7 @@ private fun ActionTile(icon: ImageVector, label: String, modifier: Modifier, onC
 private fun ManageRow(icon: ImageVector, title: String, body: String, tint: Color, onClick: () -> Unit) {
     val m = MaterialTheme.farhop
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
@@ -288,15 +291,15 @@ fun MyCodeSheet(me: LocalIdentity, onDismiss: () -> Unit) {
     val density = LocalDensity.current
     val text = remember(me) { Qr.encodeCard(ContactCard(name = me.name, signPub = me.signPub, dhPub = me.dhPub, kemHash = me.kemHash)) }
     val sizePx = with(density) { 240.dp.roundToPx() }
-    val bitmap = remember(text, sizePx) { Qr.bitmap(text, sizePx, dark = 0xFF0B1220.toInt(), light = 0xFFFFFFFF.toInt()) }
+    val bitmap = remember(text, sizePx) { Qr.bitmap(text, sizePx, dark = 0xFF05080F.toInt(), light = 0xFFFFFFFF.toInt()) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2, dragHandle = { SheetHandle() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Your Farhop code", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
             Text("Let the other person scan this to verify you and add your keys.", style = MaterialTheme.typography.bodyMedium, color = m.textMuted, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
-            Box(Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).padding(14.dp)) {
+            Box(Modifier.glowShadow(m.signal, RoundedCornerShape(20.dp), 18.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(14.dp)) {
                 Image(bitmap.asImageBitmap(), contentDescription = "QR code with your public keys", modifier = Modifier.size(240.dp))
             }
             Spacer(Modifier.height(16.dp))

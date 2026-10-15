@@ -1,7 +1,13 @@
 package app.farhop.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import app.farhop.ui.components.glow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Hexagon
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
@@ -78,10 +84,10 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
             // Identity
             val me = state.identity
             if (me != null) {
-                GlassCard(Modifier.fillMaxWidth()) {
+                GlassCard(Modifier.fillMaxWidth(), accent = m.signal) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(name = me.name, hue = app.farhop.mesh.MeshEngine.hueOf(me.nodeIdHex), size = 56.dp)
+                            Avatar(name = me.name, hue = app.farhop.mesh.MeshEngine.hueOf(me.nodeIdHex), size = 56.dp, live = state.running)
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,7 +119,7 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                                 KeystoreWrap.Level.UNKNOWN -> "Keystore level unknown" to m.textMuted
                             }
                             Pill(label, color)
-                            Pill("Quantum-safe encryption", m.textMuted)
+                            Pill("Quantum-safe", m.verified, icon = Icons.Rounded.Hexagon)
                         }
                     }
                 }
@@ -450,7 +456,7 @@ private fun ChangePasscodeDialog(vm: MeshViewModel, onDismiss: () -> Unit) {
 private fun LinkRow(title: String, body: String, onClick: () -> Unit) {
     val m = MaterialTheme.farhop
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -458,7 +464,7 @@ private fun LinkRow(title: String, body: String, onClick: () -> Unit) {
             Text(body, style = MaterialTheme.typography.bodySmall, color = m.textMuted)
         }
         Spacer(Modifier.width(12.dp))
-        Text("›", style = MaterialTheme.typography.titleLarge, color = m.signal)
+        androidx.compose.material3.Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = m.signal)
     }
 }
 
@@ -470,10 +476,13 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
         style = MaterialTheme.typography.labelLarge,
         color = if (selected) m.onSignal else m.textMuted,
         modifier = Modifier
+            .then(if (selected) Modifier.glow(m.signal, radius = 4.dp, alpha = 0.35f) else Modifier)
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) m.signal else m.surface3)
+            .border(1.dp, if (selected) m.signal else m.lineBright, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     )
 }
 
@@ -481,7 +490,7 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun ToggleRow(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val m = MaterialTheme.farhop
     Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
