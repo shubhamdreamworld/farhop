@@ -274,6 +274,9 @@ class MeshEngine(
             val sched = PowerPolicy.schedule(tier, emptyCycles)
             _powerTier.value = tier
             _schedule.value = sched
+            // Full radios (Wi-Fi upgrades, classic Bluetooth) only while the user is here or charging;
+            // otherwise BLE-only, which is all a text bundle needs.
+            transport.setLowPower(tier != PowerPolicy.Tier.ACTIVE)
             rotateNameIfNewEpoch()
             when {
                 sched.advertiseOnly -> {

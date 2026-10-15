@@ -32,6 +32,14 @@ interface Transport {
     /** Re-advertise under a new random name so no stable identifier is broadcast. */
     fun rotateName(localName: String)
 
+    /**
+     * Low power = Bluetooth Low Energy only (no classic Bluetooth, no Wi-Fi) for
+     * advertising, discovery and new links. Slow (fine for text bundles) but
+     * cheap; the battery policy turns it on whenever the user is not actively
+     * using the app or charging. Existing links are left as they are.
+     */
+    fun setLowPower(enabled: Boolean)
+
     fun connect(endpointId: String)
     fun disconnect(endpointId: String)
     /** Fire-and-forget; returns false if the endpoint is not connected. */

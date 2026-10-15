@@ -5,6 +5,8 @@ import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionOptions
+import com.google.android.gms.nearby.connection.ConnectionType
 import com.google.android.gms.nearby.connection.ConnectionResolution
 import com.google.android.gms.nearby.connection.ConnectionsClient
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
@@ -57,9 +59,25 @@ class NearbyTransport(
 
     private var localName: String = ""
     private var wantDiscovery = true
+    private var lowPower = false
     private val retryJobs = HashMap<String, Job>()
     private val attempts = HashMap<String, Int>()
     private val strategy = Strategy.P2P_CLUSTER
+
+    private fun advertisingOptions() = AdvertisingOptions.Builder()
+        .setStrategy(strategy)
+        .setLowPower(lowPower)
+        // Never flip the phone's Wi-Fi onto a hotspot behind the user's back; Nearby still
+        // upgrades to Wi-Fi LAN / Direct when both sides allow it.
+        .setConnectionType(if (lowPower) ConnectionType.NON_DISRUPTIVE else ConnectionType.BALANCED)
+        .build()
+
+    private fun discoveryOptions() = DiscoveryOptions.Builder().setStrategy(strategy).setLowPower(lowPower).build()
+
+    private fun connectionOptions() = ConnectionOptions.Builder()
+        .setLowPower(lowPower)
+        .setConnectionType(if (lowPower) ConnectionType.NON_DISRUPTIVE else ConnectionType.BALANCED)
+        .build()
 
     override fun start(localName: String) {
         if (_state.value == TransportState.RUNNING || _state.value == TransportState.STARTING) return
@@ -76,9 +94,9 @@ class NearbyTransport(
             localName,
             SERVICE_ID,
             lifecycle,
-            AdvertisingOptions.Builder().setStrategy(strategy).build(),
+            advertisingOptions(),
         ).addOnSuccessListener {
-            MeshLog.d("advertising")
+            MeshLog.d("advertising lowPower=$lowPower")
             onReady()
         }.addOnFailureListener { e ->
             if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING) onReady() else fail("advertise", e)
@@ -90,9 +108,9 @@ class NearbyTransport(
         client.startDiscovery(
             SERVICE_ID,
             discovery,
-            DiscoveryOptions.Builder().setStrategy(strategy).build(),
+            discoveryOptions(),
         ).addOnSuccessListener {
-            MeshLog.d("discovering")
+            MeshLog.d("discovering lowPower=$lowPower")
             _discovering.value = true
         }.addOnFailureListener { e ->
             if (statusOf(e) == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) _discovering.value = true else fail("discover", e)
@@ -120,6 +138,20 @@ class NearbyTransport(
         startAdvertising { }
     }
 
+    override fun setLowPower(enabled: Boolean) {
+        if (lowPower == enabled) return
+        lowPower = enabled
+        if (_state.value != TransportState.RUNNING) return
+        // Options are fixed at start time, so restart the cheap parts; links stay up.
+        client.stopAdvertising()
+        startAdvertising { }
+        if (_discovering.value) {
+            client.stopDiscovery()
+            _discovering.value = false
+            startDiscovery()
+        }
+    }
+
     private fun fail(stage: String, e: Exception) {
         MeshLog.e("nearby $stage failed: ${e.message}")
         _state.value = TransportState.ERROR
@@ -142,7 +174,7 @@ class NearbyTransport(
         val ep = _endpoints.value[endpointId] ?: return
         if (ep.state != LinkState.FOUND) return
         setState(endpointId, LinkState.CONNECTING)
-        client.requestConnection(localName, endpointId, lifecycle)
+        client.requestConnection(localName, endpointId, lifecycle, connectionOptions())
             .addOnFailureListener { e ->
                 val code = statusOf(e)
                 if (code == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) return@addOnFailureListener

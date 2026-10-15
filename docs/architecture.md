@@ -61,6 +61,16 @@ peer is found or a link exists, wakes early when inputs change, and re-rolls the
 advertised name once per 15-minute presence epoch. Advertising never stops, so a
 phone that *is* scanning can still find a resting one.
 
+Every tier except ACTIVE also runs the transport in **low power** mode:
+Nearby's `setLowPower(true)` on advertising, discovery and new connections,
+which restricts the radio to Bluetooth Low Energy (no classic Bluetooth, no
+Wi-Fi bandwidth upgrades) and `ConnectionType.NON_DISRUPTIVE` so the phone's
+Wi-Fi is never flipped onto a hotspot. BLE moves text bundles fine; voice and
+large transfers happen in ACTIVE (foreground or charging) where full radios are
+allowed. What the app deliberately does *not* do: switch Bluetooth or Wi-Fi off
+and on by itself — Android 10+ no longer lets apps do that, and with the radio
+off there is no mesh to stay in.
+
 ## Data
 
 | Table | Holds |
