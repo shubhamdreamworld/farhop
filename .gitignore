@@ -14,3 +14,6 @@
 *.jks
 /app/release/
 .kotlin/
+/keystore/
+/keystore.properties
+/dist/

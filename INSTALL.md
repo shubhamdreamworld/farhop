@@ -1,0 +1,88 @@
+# Farhop — install & use in 5 minutes
+
+Farhop lets phones talk and message each other **with no SIM, no Wi-Fi network
+and no internet**. Everything below is written for someone who has never
+installed an app outside the Play Store.
+
+## 1. Install (Android 10 or newer)
+
+You need the file **`Farhop.apk`**. Get it one of three ways:
+
+| How | What to do |
+|---|---|
+| From a friend who already has Farhop | Ask them to tap **Add friend → Share the Farhop app** (or Settings → Share the Farhop app). It arrives over Bluetooth / Quick Share — no internet. |
+| From a file you were sent | Open it from WhatsApp, email, Files, etc. |
+| Build it yourself | See "For the developer" at the bottom. |
+
+Then:
+
+1. Tap the file. Android says *"For your security, your phone is not allowed to install unknown apps from this source."* Tap **Settings**, switch on **Allow from this source**, go back.
+2. Tap **Install**. If Play Protect asks, tap **Install anyway** (Farhop is not in the store, that's all this means).
+3. Open **Farhop**.
+
+## 2. First run (one minute)
+
+1. Type the name friends should see. Tap **Create my identity**. Farhop makes your private keys on the phone — nothing is sent anywhere.
+2. Tap **Continue**.
+3. Tap **Allow** on each card: *Nearby devices*, *Microphone*, *Notifications*, *Run in the background*. Then **Start the mesh**.
+
+That's it. The green capsule at the top says **Listening**.
+
+## 3. Add a friend (once, in person)
+
+Both of you open Farhop and stand together.
+
+1. Tap the green **+ person** button (Chats or Nearby screen) → **Add a friend**.
+2. One of you taps **Show my code**; the other taps **Scan their code** and points the camera at it.
+3. Done — the names appear in each other's Chats. From now on your phones recognise each other anywhere.
+
+Nobody else can see that you two know each other, and strangers cannot message
+you unless you switch on **Discoverable** in Settings.
+
+## 4. Message
+
+Open the chat, type, send.
+
+- **Friend nearby** → arrives at once.
+- **Friend out of range** → the message waits on your phone and rides along on other Farhop phones until it reaches them. Can take minutes or hours.
+- ✓ *Sent*, *Carried by relay* = on its way. ✓✓ **Delivered** = your friend's phone really received it.
+
+## 5. Talk (walkie-talkie)
+
+When a friend shows a **green dot**, open **Talk**, pick them, **hold** the big
+button and speak, **let go** to listen. Out of range? Hold the button anyway —
+Farhop turns what you said into a text message (Android 13+ phones).
+
+## 6. Battery
+
+Leave **Settings → Battery** on **Auto**. Farhop scans continuously only while
+you're looking at it or charging; otherwise in short bursts. Expecting
+someone? **Nearby → Scan continuously for 10 min**.
+
+## If something doesn't work
+
+| Problem | Try |
+|---|---|
+| We can't see each other | Both phones: Farhop open, Bluetooth **and** Wi-Fi on (no network needed), within ~10–30 m. Android 10–12 also need Location on. Walk closer. |
+| Stops when I close the app | Settings → *Keep mesh running* on. Xiaomi/Oppo/Vivo/OnePlus: phone Settings → Battery → Farhop → *No restrictions*. |
+| Message stuck on *Queued* | No carrier has met your friend yet. It keeps trying for 3 days. |
+| Unknown person messaged me | It's a *message request*. Accept or Block. Turn *Discoverable* off to stop this. |
+| Talk doesn't work | Live voice needs the green dot (direct link). |
+
+Tap **Settings → How to use Farhop** any time for this guide inside the app.
+
+---
+
+## For the developer
+
+Build a signed release APK (this is the file you share):
+
+```bash
+./gradlew :app:assembleRelease
+```
+
+Output: `app/build/outputs/apk/release/app-release.apk` → rename to `Farhop.apk`.
+Needs `keystore/farhop-release.jks` and `keystore.properties` (both git-ignored,
+created once). **Back those two files up** — without them a future version
+cannot install over the old one. Debug builds (`assembleDebug`) install as a
+separate app (`app.farhop.debug`) and never clash with the release.

@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Mic
@@ -217,7 +218,7 @@ private fun PermissionsStep(onDone: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("Three permissions,\nall local.", style = MaterialTheme.typography.displayMedium)
+        Text("Four permissions,\nall local.", style = MaterialTheme.typography.displayMedium)
         Gap(12.dp)
         Text("Farhop never uses the internet or your location. These only let it reach phones around you.", style = MaterialTheme.typography.bodyLarge, color = m.textMuted)
         Gap(28.dp)
@@ -246,6 +247,24 @@ private fun PermissionsStep(onDone: () -> Unit) {
                 onRequest = { notifLauncher.launch(Permissions.notifications().toTypedArray()) },
             )
         }
+        Gap(12.dp)
+        val pm = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager }
+        var bgOk by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) }
+        val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { bgOk = pm.isIgnoringBatteryOptimizations(context.packageName) }
+        PermissionRow(
+            icon = Icons.Rounded.BatteryChargingFull,
+            title = "Run in the background",
+            body = "So friends can reach you while the screen is off. Farhop scans in short bursts to spare the battery.",
+            granted = bgOk,
+            onRequest = {
+                runCatching {
+                    bgLauncher.launch(
+                        android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(android.net.Uri.parse("package:" + context.packageName)),
+                    )
+                }
+            },
+        )
         Gap(28.dp)
         PrimaryButton(text = if (meshOk) "Start the mesh" else "Continue without nearby", onClick = onDone)
         if (!meshOk) {

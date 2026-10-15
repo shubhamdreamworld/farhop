@@ -70,6 +70,7 @@ sealed interface Route {
     @Serializable data object Settings : Route
     @Serializable data class Chat(val contactId: String) : Route
     @Serializable data class Contact(val contactId: String) : Route
+    @Serializable data object Help : Route
 }
 
 @Composable
@@ -134,7 +135,8 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
                     NearbyScreen(container, state, vm, onOpenChat = { nav.navigate(Route.Chat(it)) }, onOpenContact = { nav.navigate(Route.Contact(it)) })
                 }
                 composable<Route.Talk> { TalkScreen(container, state) }
-                composable<Route.Settings> { SettingsScreen(vm, state) }
+                composable<Route.Settings> { SettingsScreen(vm, state, container, onOpenHelp = { nav.navigate(Route.Help) }) }
+                composable<Route.Help> { app.farhop.ui.help.HelpScreen(onBack = { nav.popBackStack() }) }
                 composable<Route.Chat> { entry ->
                     val r = entry.toRoute<Route.Chat>()
                     ChatScreen(container, state, r.contactId, onBack = { nav.popBackStack() }, onOpenContact = { nav.navigate(Route.Contact(r.contactId)) })

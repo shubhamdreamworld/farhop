@@ -55,12 +55,15 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
+fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.AppContainer, onOpenHelp: () -> Unit) {
     val m = MaterialTheme.farhop
     val s = state.settings
     var showCode by remember { mutableStateOf(false) }
+    var showAddFriend by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf(false) }
     val keystore = remember { vm.keystoreLevel() }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     Column(Modifier.fillMaxSize()) {
         MeshHeader(title = "Settings", state = state)
@@ -97,9 +100,20 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
                                 KeystoreWrap.Level.UNKNOWN -> "Keystore level unknown" to m.textMuted
                             }
                             Pill(label, color)
-                            Pill("Ed25519 · X25519 · ML-KEM-768", m.textMuted)
+                            Pill("Quantum-safe encryption", m.textMuted)
                         }
                     }
+                }
+            }
+
+            SectionLabel("Get started", Modifier.padding(top = 12.dp))
+            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                Column {
+                    LinkRow("Add a friend", "Show or scan a code once, in person.") { showAddFriend = true }
+                    Hairline()
+                    LinkRow("Share the Farhop app", "Send the app itself over Bluetooth or Quick Share — no internet needed.") { app.farhop.util.ShareApp.share(context) }
+                    Hairline()
+                    LinkRow("How to use Farhop", "Seven short steps and what to do if something doesn't work.", onClick = onOpenHelp)
                 }
             }
 
@@ -145,8 +159,14 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
                 }
             }
 
-            SectionLabel("Delivery", Modifier.padding(top = 12.dp))
-            GlassCard(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(top = 12.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel("Advanced", Modifier.weight(1f))
+                Text(if (advanced) "Hide" else "Show", style = MaterialTheme.typography.labelMedium, color = m.signal)
+            }
+            if (advanced) GlassCard(Modifier.fillMaxWidth()) {
                 Column {
                     SliderRow("Message lifetime", "${s.ttlHours} h", s.ttlHours.toFloat(), 1f..336f, 0) { vm.setTtlHours(it.toInt()) }
                     Spacer(Modifier.height(10.dp))
@@ -190,6 +210,7 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState) {
     }
 
     if (showCode) state.identity?.let { MyCodeSheet(it) { showCode = false } }
+    if (showAddFriend) app.farhop.ui.components.AddFriendSheet(container, state.identity) { showAddFriend = false }
     if (renaming) {
         var name by remember { mutableStateOf(state.identity?.name ?: "") }
         AlertDialog(
@@ -338,6 +359,22 @@ private val COMMON_LANGUAGES = listOf(
     "en-US", "en-IN", "en-GB", "hi-IN", "bn-IN", "ta-IN", "te-IN", "mr-IN",
     "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ru-RU", "ja-JP", "ko-KR", "zh-CN", "id-ID", "ar",
 )
+
+@Composable
+private fun LinkRow(title: String, body: String, onClick: () -> Unit) {
+    val m = MaterialTheme.farhop
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text("›", style = MaterialTheme.typography.titleLarge, color = m.signal)
+    }
+}
 
 @Composable
 private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {

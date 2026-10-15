@@ -29,9 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,8 +64,27 @@ fun ChatsScreen(
     val m = MaterialTheme.farhop
     val liveIds = state.authenticatedLinks.mapNotNull { it.nodeId }.toSet()
 
+    var showAddFriend by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (showAddFriend) app.farhop.ui.components.AddFriendSheet(container, state.identity) { showAddFriend = false }
+
     Column(Modifier.fillMaxSize()) {
-        MeshHeader(title = "Chats", state = state, subtitle = state.identity?.let { "You are ${it.name}" })
+        MeshHeader(
+            title = "Chats",
+            state = state,
+            subtitle = state.identity?.let { "You are ${it.name}" },
+            trailing = {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(m.signal)
+                        .clickable { showAddFriend = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.PersonAdd, contentDescription = "Add a friend", tint = m.onSignal, modifier = Modifier.size(20.dp))
+                }
+            },
+        )
 
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -139,13 +160,16 @@ fun ChatsScreen(
                 item(key = "empty") {
                     EmptyState(
                         icon = Icons.Rounded.Forum,
-                        title = "No conversations yet",
-                        body = "Link with someone nearby to start. Messages you send while they're out of range wait here and travel through other Farhop phones.",
+                        title = "Add your first friend",
+                        body = "Stand next to them, show or scan a code once, and you can message and talk with no network — even when they're out of range, your messages ride along on other Farhop phones.",
                         action = {
-                            TextButton(onClick = onFindPeople) {
-                                Icon(Icons.Rounded.Radar, contentDescription = null, tint = m.signal, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Find people nearby", color = m.signal, fontWeight = FontWeight.SemiBold)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                app.farhop.ui.onboarding.PrimaryButton(text = "Add a friend", onClick = { showAddFriend = true }, modifier = Modifier.width(220.dp))
+                                TextButton(onClick = onFindPeople) {
+                                    Icon(Icons.Rounded.Radar, contentDescription = null, tint = m.signal, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("See who's nearby", color = m.signal, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         },
                     )

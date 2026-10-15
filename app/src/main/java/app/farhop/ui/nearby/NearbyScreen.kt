@@ -32,7 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AltRoute
-import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +92,8 @@ fun NearbyScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val byNode = contacts.associateBy { it.nodeId }
+    var showAddFriend by remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (showAddFriend) app.farhop.ui.components.AddFriendSheet(container, state.identity) { showAddFriend = false }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -107,24 +110,11 @@ fun NearbyScreen(
                         Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(m.surface3)
-                            .clickable {
-                                scope.launch {
-                                    val raw = Qr.scan(context) ?: return@launch
-                                    val card = Qr.decodeCard(raw)
-                                    val me = state.identity ?: return@launch
-                                    val msg = when (val r = if (card == null) MessagesRepository.ImportResult.Invalid else container.messages.importCard(card, me.signPub)) {
-                                        is MessagesRepository.ImportResult.Added -> "${card?.name} verified"
-                                        is MessagesRepository.ImportResult.KeyMismatch -> "⚠ Key differs from the ${r.existingName} you know. Not saved."
-                                        MessagesRepository.ImportResult.Invalid -> "That isn't a Farhop code"
-                                        MessagesRepository.ImportResult.Self -> "That's your own code"
-                                    }
-                                    snackbar.showSnackbar(msg)
-                                }
-                            },
+                            .background(m.signal)
+                            .clickable { showAddFriend = true },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan a contact code", tint = m.signal, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = "Add a friend", tint = m.onSignal, modifier = Modifier.size(20.dp))
                     }
                 },
             )
