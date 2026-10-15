@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        openContactId = intent?.getStringExtra(EXTRA_CONTACT_ID)
+        openContactId = contactIdFrom(intent)
         val container = MeshApp.container(this)
 
         setContent {
@@ -64,10 +64,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openContactId = intent.getStringExtra(EXTRA_CONTACT_ID)
+        openContactId = contactIdFrom(intent)
     }
+
+    /** Any app can start this activity with extras; only a well-formed node id is honoured. */
+    private fun contactIdFrom(intent: Intent?): String? =
+        intent?.getStringExtra(EXTRA_CONTACT_ID)?.takeIf { NODE_ID_HEX.matches(it) }
 
     companion object {
         const val EXTRA_CONTACT_ID = "contactId"
+        private val NODE_ID_HEX = Regex("^[0-9a-f]{32}$")
     }
 }

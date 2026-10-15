@@ -36,6 +36,14 @@ class Bloom private constructor(val bits: ByteArray, val k: Int) {
 
     fun toWire(): BloomWire = BloomWire(bits, k)
 
+    /** Fraction of set bits; an honest filter sized for its contents stays well under 0.5. */
+    fun fillRatio(): Double {
+        if (bits.isEmpty()) return 0.0
+        var set = 0
+        for (b in bits) set += Integer.bitCount(b.toInt() and 0xFF)
+        return set.toDouble() / sizeBits
+    }
+
     companion object {
         const val MAX_BYTES = 8 * 1024
 

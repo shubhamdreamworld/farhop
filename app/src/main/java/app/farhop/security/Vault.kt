@@ -21,7 +21,7 @@ import java.io.File
  *
  *   kek  = Argon2id(passcode, salt, 64 MiB, 3 passes)           — slow on purpose
  *   dek  = random 32 bytes, generated once
- *   file = Keystore_AES-GCM( ChaCha20-Poly1305(kek, dek) )      — two locks, both needed
+ *   file = Keystore_AES-GCM( CBOR{ ChaCha20-Poly1305(kek, dek), misses, lastMissAt } )
  *
  * The Keystore layer binds the file to this phone's secure hardware, so the
  * passcode cannot be brute-forced on another computer; the Argon2 layer means
@@ -29,8 +29,9 @@ import java.io.File
  * Everything else (the SQLCipher database, the identity file, forward-secret
  * chain keys, message bodies) is encrypted under keys derived from [dek].
  *
- * Five wrong passcodes in a row erase the app's data. Attempt counting is
- * persisted so killing the app does not reset it, and a delay kicks in after
+ * Five wrong passcodes in a row erase the app's data. The miss counter lives
+ * *inside* the Keystore-sealed blob next to the data key, so it cannot be
+ * edited or reset without destroying the vault itself; a delay kicks in after
  * the third miss so a child's taps do not wipe a phone in two seconds.
  *
  * The data key stays in memory while the process lives (the mesh keeps
@@ -56,13 +57,23 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
         val memKb: Int,
         val iters: Int,
         val par: Int,
+        /** v1: Keystore(sealedDek). v2: Keystore(CBOR([Inner])). */
         @ByteString val wrapped: ByteArray,
         val createdAt: Long,
     )
 
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private class Inner(
+        @ByteString val sealedDek: ByteArray,
+        val misses: Int = 0,
+        val lastMissAt: Long = 0,
+    )
+
     private val cbor = Cbor { ignoreUnknownKeys = true }
     private val file = File(context.filesDir, "vault.bin")
-    private val attemptsFile = File(context.filesDir, "vault.attempts")
+    /** Pre-v2 miss counter; read once for migration, then deleted. */
+    private val legacyAttemptsFile = File(context.filesDir, "vault.attempts")
     private val mutex = Mutex()
 
     @Volatile private var dek: ByteArray? = null
@@ -85,10 +96,8 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
             val salt = Crypto.randomBytes(16)
             val kek = derive(passcode, salt, MEM_KB, ITERS, PAR)
             val newDek = Crypto.randomBytes(32)
-            val inner = sealWith(kek, newDek, AAD_DEK)
-            val header = Header(1, salt, MEM_KB, ITERS, PAR, keystore.wrap(inner, AAD_FILE), System.currentTimeMillis())
-            writeAtomically(file, cbor.encodeToByteArray(Header.serializer(), header))
-            attemptsFile.delete()
+            writeHeader(Header(2, salt, MEM_KB, ITERS, PAR, wrapInner(Inner(sealWith(kek, newDek, AAD_DEK))), System.currentTimeMillis()))
+            legacyAttemptsFile.delete()
             install(newDek)
             true
         }
@@ -96,25 +105,25 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
 
     suspend fun unlock(passcode: String): Attempt = mutex.withLock {
         withContext(Dispatchers.Default) {
-            val (count, lastAt) = readAttempts()
-            val wait = waitFor(count, lastAt)
+            val header = readHeader() ?: return@withContext Attempt.Wrong(0, 0)
+            val inner = readInner(header) ?: return@withContext Attempt.Wrong(0, 0) // sealed blob unreadable: nothing to unlock
+            val wait = waitFor(inner.misses, inner.lastMissAt)
             if (wait > 0) return@withContext Attempt.Wait(wait)
-            val header = runCatching { cbor.decodeFromByteArray(Header.serializer(), file.readBytes()) }.getOrNull()
-                ?: return@withContext Attempt.Wrong(0, 0)
             val kek = derive(passcode, header.salt, header.memKb, header.iters, header.par)
-            val inner = keystore.unwrap(header.wrapped, AAD_FILE)
-            val got = inner?.let { openWith(kek, it, AAD_DEK) }
+            val got = openWith(kek, inner.sealedDek, AAD_DEK)
             if (got == null || got.size != 32) {
-                val n = count + 1
-                writeAttempts(n, System.currentTimeMillis())
+                val n = inner.misses + 1
+                val now = System.currentTimeMillis()
                 if (n >= MAX_ATTEMPTS) {
                     MeshLog.w("vault: too many wrong passcodes, wiping")
                     wipeFiles()
                     return@withContext Attempt.Wiped
                 }
-                return@withContext Attempt.Wrong(MAX_ATTEMPTS - n, waitFor(n, System.currentTimeMillis()))
+                writeHeader(header.copyWith(Inner(inner.sealedDek, n, now)))
+                return@withContext Attempt.Wrong(MAX_ATTEMPTS - n, waitFor(n, now))
             }
-            attemptsFile.delete()
+            if (header.v != 2 || inner.misses != 0) writeHeader(header.copyWith(Inner(inner.sealedDek)))
+            legacyAttemptsFile.delete()
             install(got)
             Attempt.Success
         }
@@ -123,15 +132,14 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
     suspend fun changePasscode(old: String, new: String): Boolean = mutex.withLock {
         withContext(Dispatchers.Default) {
             val current = dek ?: return@withContext false
-            val header = runCatching { cbor.decodeFromByteArray(Header.serializer(), file.readBytes()) }.getOrNull() ?: return@withContext false
+            val header = readHeader() ?: return@withContext false
+            val inner = readInner(header) ?: return@withContext false
             val oldKek = derive(old, header.salt, header.memKb, header.iters, header.par)
-            val inner = keystore.unwrap(header.wrapped, AAD_FILE) ?: return@withContext false
-            val check = openWith(oldKek, inner, AAD_DEK) ?: return@withContext false
+            val check = openWith(oldKek, inner.sealedDek, AAD_DEK) ?: return@withContext false
             if (!check.contentEquals(current)) return@withContext false
             val salt = Crypto.randomBytes(16)
             val kek = derive(new, salt, MEM_KB, ITERS, PAR)
-            val fresh = Header(1, salt, MEM_KB, ITERS, PAR, keystore.wrap(sealWith(kek, current, AAD_DEK), AAD_FILE), header.createdAt)
-            writeAtomically(file, cbor.encodeToByteArray(Header.serializer(), fresh))
+            writeHeader(Header(2, salt, MEM_KB, ITERS, PAR, wrapInner(Inner(sealWith(kek, current, AAD_DEK))), header.createdAt))
             true
         }
     }
@@ -145,7 +153,11 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
     /** Passphrase bytes for SQLCipher: a key derived from the DEK, never the DEK itself. */
     fun databaseKey(): ByteArray = Crypto.hkdf(requireDek(), ByteArray(0), "farhop/vault/db/v1")
 
-    fun attemptsLeft(): Int = MAX_ATTEMPTS - readAttempts().first
+    fun attemptsLeft(): Int {
+        val header = readHeader() ?: return MAX_ATTEMPTS
+        val inner = readInner(header) ?: return 1
+        return (MAX_ATTEMPTS - inner.misses).coerceIn(1, MAX_ATTEMPTS)
+    }
 
     // ---- SecretBox: per-field encryption under the field key -----------------
 
@@ -196,12 +208,30 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
         return Crypto.open(key, blob.copyOfRange(0, Crypto.NONCE_BYTES), aad, blob.copyOfRange(Crypto.NONCE_BYTES, blob.size))
     }
 
-    private fun readAttempts(): Pair<Int, Long> = runCatching {
-        val t = attemptsFile.readText().split(' ')
+    private fun readHeader(): Header? = runCatching { cbor.decodeFromByteArray(Header.serializer(), file.readBytes()) }.getOrNull()
+
+    /** The sealed data key plus the miss counter. A v1 file carries only the key; its counter comes from the legacy file. */
+    private fun readInner(header: Header): Inner? {
+        val plain = runCatching { keystore.unwrap(header.wrapped, AAD_FILE) }.getOrNull() ?: return null
+        return when (header.v) {
+            1 -> {
+                val (n, at) = readLegacyAttempts()
+                Inner(plain, n, at)
+            }
+            else -> runCatching { cbor.decodeFromByteArray(Inner.serializer(), plain) }.getOrNull()
+        }
+    }
+
+    private fun wrapInner(inner: Inner): ByteArray = keystore.wrap(cbor.encodeToByteArray(Inner.serializer(), inner), AAD_FILE)
+
+    private fun Header.copyWith(inner: Inner) = Header(2, salt, memKb, iters, par, wrapInner(inner), createdAt)
+
+    private fun writeHeader(h: Header) = writeAtomically(file, cbor.encodeToByteArray(Header.serializer(), h))
+
+    private fun readLegacyAttempts(): Pair<Int, Long> = runCatching {
+        val t = legacyAttemptsFile.readText().split(' ')
         t[0].toInt() to t[1].toLong()
     }.getOrDefault(0 to 0L)
-
-    private fun writeAttempts(n: Int, at: Long) = runCatching { attemptsFile.writeText("$n $at") }
 
     /** 0 ms for the first three misses, then 30 s, then 60 s. */
     private fun waitFor(count: Int, lastAt: Long): Long {
@@ -213,14 +243,22 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
         return (lastAt + required - System.currentTimeMillis()).coerceAtLeast(0)
     }
 
+    /** Every directory Android gives an app, so nothing survives: files, databases, prefs, caches, external files. */
     private fun wipeFiles() {
         dek = null; fieldKey = null
-        runCatching { File(context.filesDir, "identity.bin").delete() }
-        runCatching { File(context.filesDir, "identity.bin.tmp").delete() }
-        runCatching { context.getDatabasePath("mesh.db").parentFile?.listFiles()?.forEach { it.delete() } }
-        runCatching { File(context.filesDir, "datastore").deleteRecursively() }
-        runCatching { context.cacheDir.deleteRecursively() }
-        runCatching { attemptsFile.delete() }
+        val dirs = listOfNotNull(
+            context.getDatabasePath("mesh.db").parentFile,
+            File(context.filesDir, "datastore"),
+            context.cacheDir,
+            context.codeCacheDir,
+            context.noBackupFilesDir,
+            File(context.filesDir.parentFile, "shared_prefs"),
+            context.getExternalFilesDir(null),
+            context.externalCacheDir,
+        )
+        for (d in dirs) runCatching { d.listFiles()?.forEach { it.deleteRecursively() } }
+        runCatching { context.filesDir.listFiles()?.forEach { it.deleteRecursively() } }
+        runCatching { legacyAttemptsFile.delete() }
         runCatching { file.delete() }
         _state.value = State.NONE
         _uiLocked.value = true

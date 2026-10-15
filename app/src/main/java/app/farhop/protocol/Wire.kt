@@ -223,6 +223,8 @@ class Summary(
 class BundleHeader(
     @ByteString val id: ByteArray,
     @ByteString val src: ByteArray,
+    /** Sender's signing key, so every relay can verify [Bundle.sig] and `src` before storing. */
+    @ByteString val srcSign: ByteArray,
     @ByteString val srcDh: ByteArray,
     @ByteString val dst: ByteArray,
     val created: Long,
@@ -252,7 +254,7 @@ class Bundle(
 
 /** Decrypted bundle content. Only the recipient ever sees this. */
 @Serializable
-class Payload(
+data class Payload(
     @ByteString val senderSignPub: ByteArray,
     val senderName: String,
     val text: String? = null,

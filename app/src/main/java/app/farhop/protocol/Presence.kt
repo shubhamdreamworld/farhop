@@ -8,38 +8,46 @@ import app.farhop.util.toBytesBE
  * everyone else sees only random-looking tags (the Exposure-Notification /
  * Find-My pattern, applied pairwise).
  *
- *   K_pair     = HKDF(X25519(myDh, theirDh), "", "farhop/pair/v1")      — same on both sides
- *   tag(e)     = HMAC-SHA256(K_pair, "farhop/presence/v1" || e)[0..8]  — e = 15-minute epoch
+ *   K_pair      = HKDF(X25519(myDh, theirDh), "", "farhop/pair/v1")           — same on both sides
+ *   tag(e,r,n)  = HMAC-SHA256(K_pair, "farhop/presence/v2" || e || r || n)[0..8]
+ *                 e = 15-minute epoch, r = sender's role (1 = lower signing key, 2 = other),
+ *                 n = the sender's probe nonce
  *
- * On connect each side sends the tags for every contact at epochs e and e−1,
- * padded with random tags to a multiple of [TAG_BUCKET] so the count of
- * contacts is not visible. The receiver checks the list against its own
- * contacts' expected tags for e−1, e, e+1. A match names the peer *without
- * revealing anything to a non-contact*; the identity handshake that follows is
- * then encrypted under a key only that contact can derive.
+ * The role makes A's and B's tags for the same pair different, so a third
+ * phone that hears both probes cannot intersect them and learn that A and B
+ * are contacts. The nonce makes every probe's tags unique, so the same phone
+ * cannot be followed from link to link within an epoch. The receiver recomputes
+ * the expected tags for each of its contacts for e−1, e, e+1 against the nonce
+ * in the probe it just received. Tags are shuffled and padded with random ones
+ * to a multiple of [TAG_BUCKET] so the number of contacts is not visible.
  */
 object Presence {
     const val EPOCH_MS = 15L * 60 * 1000
     const val TAG_BYTES = 8
     const val TAG_BUCKET = 8
     const val MAX_TAGS = 512
-    private val TAG_CTX = "farhop/presence/v1".toByteArray()
+    const val MAX_ANNOUNCED_CONTACTS = 200
+    private val TAG_CTX = "farhop/presence/v2".toByteArray()
 
     fun epoch(nowMillis: Long = System.currentTimeMillis()): Long = nowMillis / EPOCH_MS
 
-    fun pairKey(myDhPriv: ByteArray, theirDhPub: ByteArray): ByteArray =
-        Crypto.hkdf(Crypto.dh(myDhPriv, theirDhPub), ByteArray(0), "farhop/pair/v1")
+    /** Null when the peer's DH key is unusable (small-order point); such contacts are ignored. */
+    fun pairKey(myDhPriv: ByteArray, theirDhPub: ByteArray): ByteArray? =
+        Crypto.dh(myDhPriv, theirDhPub)?.let { Crypto.hkdf(it, ByteArray(0), "farhop/pair/v1") }
 
-    fun tag(pairKey: ByteArray, epoch: Long): ByteArray =
-        Crypto.hmac(pairKey, TAG_CTX + epoch.toBytesBE()).copyOf(TAG_BYTES)
+    /** 1 for the side with the lexicographically lower signing key, 2 for the other. */
+    fun role(mySignPub: ByteArray, theirSignPub: ByteArray): Int = if (Crypto.lexLess(mySignPub, theirSignPub)) 1 else 2
 
-    /** Tags to announce for one contact: current and previous epoch (clock skew). */
-    fun announceTags(pairKey: ByteArray, epoch: Long): List<ByteArray> =
-        listOf(tag(pairKey, epoch), tag(pairKey, epoch - 1))
+    fun tag(pairKey: ByteArray, epoch: Long, role: Int, nonce: ByteArray): ByteArray =
+        Crypto.hmac(pairKey, TAG_CTX + epoch.toBytesBE() + byteArrayOf(role.toByte()) + nonce).copyOf(TAG_BYTES)
 
-    /** Tags we would accept from one contact: previous, current and next epoch. */
-    fun acceptTags(pairKey: ByteArray, epoch: Long): List<ByteArray> =
-        listOf(tag(pairKey, epoch - 1), tag(pairKey, epoch), tag(pairKey, epoch + 1))
+    /** Tags to announce for one contact in a probe carrying [myNonce]: current and previous epoch. */
+    fun announceTags(pairKey: ByteArray, epoch: Long, myRole: Int, myNonce: ByteArray): List<ByteArray> =
+        listOf(tag(pairKey, epoch, myRole, myNonce), tag(pairKey, epoch - 1, myRole, myNonce))
+
+    /** Tags we would accept from one contact whose probe carried [theirNonce]: previous, current and next epoch. */
+    fun acceptTags(pairKey: ByteArray, epoch: Long, theirRole: Int, theirNonce: ByteArray): List<ByteArray> =
+        listOf(tag(pairKey, epoch - 1, theirRole, theirNonce), tag(pairKey, epoch, theirRole, theirNonce), tag(pairKey, epoch + 1, theirRole, theirNonce))
 
     /** Shuffles and pads to a multiple of [TAG_BUCKET] with random filler. */
     fun pad(tags: List<ByteArray>): List<ByteArray> {
@@ -57,7 +65,7 @@ object Presence {
         return Crypto.hkdf(pairKey, salt, "farhop/hello/v1")
     }
 
-    /** Compact string key for a tag so lists can be intersected via a HashSet. */
+    /** Compact key for a tag so lists can be intersected via a HashSet. */
     fun key(tag: ByteArray): Long {
         var v = 0L
         for (i in 0 until TAG_BYTES) v = (v shl 8) or (tag[i].toLong() and 0xFF)

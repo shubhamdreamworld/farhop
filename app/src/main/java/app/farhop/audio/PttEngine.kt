@@ -13,6 +13,7 @@ import app.farhop.mesh.IncomingVoice
 import app.farhop.mesh.MeshEngine
 import app.farhop.protocol.VoiceCodec
 import app.farhop.protocol.VoiceText
+import app.farhop.security.Crypto
 import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -150,7 +151,7 @@ class PttEngine(
             }
             val codec = if (endpointId != null) pickSendCodec(endpointId) else null
             _state.value = _state.value.copy(codec = codec?.id ?: 0)
-            val talk = (System.nanoTime() and 0x7FFFFFFF).toInt()
+            val talk = java.nio.ByteBuffer.wrap(Crypto.randomBytes(4)).int and 0x7FFFFFFF // unpredictable talk id
             var seq = 0L
             val buf = ByteArray(FRAME_BYTES)
             val burst = BurstBuffer(BurstBuffer.bytesFor(Transcriber.MAX_BURST_MS, SAMPLE_RATE))

@@ -19,8 +19,10 @@ import app.farhop.util.constantTimeEquals
  *
  * The nonce is constant because the key is unique per bundle (fresh ephemeral
  * key and a random 128-bit id in the salt). `hops` and `copies` are the only
- * mutable fields and sit outside the signature. The mode flags are inside the
- * signed, AAD-bound header so a relay cannot strip a layer.
+ * mutable fields and sit outside the signature. The header carries the sender's
+ * signing key so every relay verifies the signature and `src` *before* storing
+ * anything: a forged source cannot claim a trusted budget, and a garbage
+ * bundle cannot squat a real bundle's id.
  */
 object BundleCodec {
     private const val INFO = "farhop/bundle/v2"
@@ -28,14 +30,13 @@ object BundleCodec {
 
     /** Extra secrets the caller resolved for the recipient. */
     class Extras(
-        /** Chain id (4 bytes) and key for the current period, if a session chain exists. */
         val chainId: ByteArray? = null,
         val chainKey: ByteArray? = null,
         val period: Long = 0,
-        /** Recipient's ML-KEM public key, if known. */
         val kemPub: ByteArray? = null,
     )
 
+    /** Null when the recipient's X25519 key is unusable (small-order point). */
     fun seal(
         sender: LocalIdentity,
         dstSignPub: ByteArray,
@@ -47,7 +48,7 @@ object BundleCodec {
         copies: Int,
         extras: Extras = Extras(),
         now: Long = System.currentTimeMillis(),
-    ): Bundle {
+    ): Bundle? {
         var mode = BundleMode.STATIC
         var kemCt: ByteArray? = null
         var ssPq: ByteArray? = null
@@ -60,6 +61,7 @@ object BundleCodec {
         val header = BundleHeader(
             id = Crypto.randomBytes(16),
             src = sender.nodeId,
+            srcSign = sender.signPub,
             srcDh = sender.dhPub,
             dst = NodeId.of(dstSignPub),
             created = now,
@@ -72,36 +74,40 @@ object BundleCodec {
             kem = kemCt,
         )
         val eph = Crypto.generateDh()
-        val key = deriveKey(
-            ss1 = Crypto.dh(eph.priv, dstDhPub),
-            ss2 = Crypto.dh(sender.dhPriv, dstDhPub),
-            chainKey = if (useChain) extras.chainKey else null,
-            ssPq = ssPq,
-            salt = header.id,
-            mode = mode,
-        )
+        val ss1 = Crypto.dh(eph.priv, dstDhPub) ?: return null
+        val ss2 = Crypto.dh(sender.dhPriv, dstDhPub) ?: return null
+        val key = deriveKey(ss1, ss2, if (useChain) extras.chainKey else null, ssPq, header.id, mode)
         val headerBytes = Wire.encodeHeader(header)
         val ct = Crypto.seal(key, ZERO_NONCE, headerBytes, Wire.encodePayload(padded(payload)))
         val sig = Crypto.sign(sender.signPriv, headerBytes + eph.pub + ct)
         return Bundle(h = header, hops = 0, copies = copies.coerceIn(1, MAX_COPIES), eph = eph.pub, ct = ct, sig = sig)
     }
 
-    /** Resolves the chain key for ([chainId], [period]) on the recipient side; null = unknown/expired. */
     fun interface ChainLookup {
         fun key(chainId: ByteArray, period: Long): ByteArray?
     }
 
     /**
+     * What a relay checks before touching storage: well-formed, `src` is the
+     * hash of the signing key in the header, and that key signed this bundle.
+     */
+    fun verifyForRelay(b: Bundle, now: Long = System.currentTimeMillis()): Boolean {
+        if (!isWellFormed(b, now)) return false
+        if (!NodeId.of(b.h.srcSign).constantTimeEquals(b.h.src)) return false
+        return Crypto.verify(b.h.srcSign, Wire.encodeHeader(b.h) + b.eph + b.ct, b.sig)
+    }
+
+    /**
      * Returns the payload if the bundle is addressed to [me], every layer the
      * header names can be reconstructed, the AEAD opens and the signature from
-     * the key named inside verifies. Null otherwise — including when a RATCHET
-     * bundle names a period whose key has already been deleted (that is the
-     * forward-secrecy guarantee working as intended).
+     * the key named in the header verifies. Null otherwise — including when a
+     * RATCHET bundle names a period whose key has already been deleted (that is
+     * the forward-secrecy guarantee working as intended). Never throws.
      */
     fun open(me: LocalIdentity, bundle: Bundle, chains: ChainLookup = ChainLookup { _, _ -> null }): Payload? {
         val h = bundle.h
         if (!h.dst.constantTimeEquals(me.nodeId)) return null
-        if (bundle.eph.size != Crypto.KEY_BYTES || h.srcDh.size != Crypto.KEY_BYTES) return null
+        if (!verifyForRelay(bundle, now = h.created.coerceAtLeast(0))) return null // sizes, src ↔ srcSign, signature
         if (h.mode and BundleMode.STATIC == 0) return null
 
         val chainKey = if (h.mode and BundleMode.RATCHET != 0) {
@@ -114,21 +120,14 @@ object BundleCodec {
             Crypto.Kem.decapsulate(me.kemPriv, ct) ?: return null
         } else null
 
-        val key = deriveKey(
-            ss1 = Crypto.dh(me.dhPriv, bundle.eph),
-            ss2 = Crypto.dh(me.dhPriv, h.srcDh),
-            chainKey = chainKey,
-            ssPq = ssPq,
-            salt = h.id,
-            mode = h.mode,
-        )
+        val ss1 = Crypto.dh(me.dhPriv, bundle.eph) ?: return null
+        val ss2 = Crypto.dh(me.dhPriv, h.srcDh) ?: return null
+        val key = deriveKey(ss1, ss2, chainKey, ssPq, h.id, h.mode)
         val headerBytes = Wire.encodeHeader(h)
         val plain = Crypto.open(key, ZERO_NONCE, headerBytes, bundle.ct) ?: return null
         val payload = Wire.decodePayload(plain) ?: return null
-        // The sender's claimed signing key must hash to the header's src id…
-        if (!NodeId.of(payload.senderSignPub).constantTimeEquals(h.src)) return null
-        // …and must have signed this exact bundle.
-        if (!Crypto.verify(payload.senderSignPub, headerBytes + bundle.eph + bundle.ct, bundle.sig)) return null
+        // The key inside must be the key that signed (and that the header named).
+        if (!payload.senderSignPub.constantTimeEquals(h.srcSign)) return null
         return payload
     }
 
@@ -143,6 +142,7 @@ object BundleCodec {
             h.id.size == 16 &&
             h.src.size == NodeId.BYTES &&
             h.dst.size == NodeId.BYTES &&
+            h.srcSign.size == Crypto.KEY_BYTES &&
             h.srcDh.size == Crypto.KEY_BYTES &&
             b.eph.size == Crypto.KEY_BYTES &&
             b.sig.size == Crypto.SIG_BYTES &&
@@ -150,18 +150,20 @@ object BundleCodec {
             h.maxHops in 0..MAX_HOPS_CAP &&
             b.hops in 0..h.maxHops &&
             b.copies in 1..MAX_COPIES &&
+            h.created >= 0 &&
+            h.expires > h.created &&
             h.expires > now &&
             h.expires - h.created <= MAX_TTL_MILLIS &&
             h.created <= now + CLOCK_SKEW_MILLIS
     }
 
-    /** Pads the serialized payload up to the next size bucket so lengths leak little. */
+    /** Pads the serialized payload up to the next size bucket so lengths leak little. Keeps every field. */
     private fun padded(p: Payload): Payload {
         if (p.pad != null) return p
         val raw = Wire.encodePayload(p).size
         val bucket = BUCKETS.firstOrNull { it >= raw + 8 } ?: return p
         val fill = (bucket - raw - 8).coerceAtLeast(0)
-        return Payload(p.senderSignPub, p.senderName, p.text, p.ackOf, p.audio, Crypto.randomBytes(fill))
+        return p.copy(pad = Crypto.randomBytes(fill))
     }
 
     private fun deriveKey(ss1: ByteArray, ss2: ByteArray, chainKey: ByteArray?, ssPq: ByteArray?, salt: ByteArray, mode: Int): ByteArray {

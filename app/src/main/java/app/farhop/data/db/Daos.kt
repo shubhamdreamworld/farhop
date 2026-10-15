@@ -263,11 +263,17 @@ interface BundleDao {
     fun observeHeldBytes(): Flow<Long>
 
     /**
-     * Eviction order for carried bundles when over quota: most-forwarded first
-     * (others already have copies), then shortest remaining lifetime, then oldest.
+     * Eviction order for carried bundles when over quota: untrusted sources
+     * first, then most-forwarded (others already have copies), then shortest
+     * remaining lifetime, then oldest.
      */
-    @Query("SELECT * FROM bundles WHERE state = 0 AND origin = 1 ORDER BY forwardCount DESC, expiresAt ASC, receivedAt ASC LIMIT :limit")
-    suspend fun evictionCandidates(limit: Int): List<BundleEntity>
+    @Query(
+        """
+        SELECT * FROM bundles WHERE state = 0 AND origin = 1
+        ORDER BY (CASE WHEN srcId IN (:trusted) THEN 1 ELSE 0 END) ASC, forwardCount DESC, expiresAt ASC, receivedAt ASC LIMIT :limit
+        """
+    )
+    suspend fun evictionCandidates(trusted: List<String>, limit: Int): List<BundleEntity>
 
     @Query("DELETE FROM bundles WHERE id = :id")
     suspend fun delete(id: String)
@@ -280,6 +286,10 @@ interface HandoffDao {
 
     @Query("SELECT COUNT(*) FROM handoffs WHERE bundleId = :bundleId")
     suspend fun countFor(bundleId: String): Int
+
+    /** How many anonymous (relay-only) peers already took a copy; capped so reconnecting strangers cannot drain the spray budget. */
+    @Query("SELECT COUNT(*) FROM handoffs WHERE bundleId = :bundleId AND peerId LIKE 'anon:%'")
+    suspend fun anonymousCountFor(bundleId: String): Int
 
     @Query("DELETE FROM handoffs WHERE at < :olderThan")
     suspend fun purge(olderThan: Long): Int

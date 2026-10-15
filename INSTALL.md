@@ -82,6 +82,14 @@ someone? **Nearby → Scan continuously for 10 min**.
 
 Tap **Settings → How to use Farhop** any time for this guide inside the app.
 
+## Removing Farhop
+
+Uninstalling (or Settings → Apps → Farhop → Clear storage) deletes everything:
+the encrypted database, your keys, settings and the shared-app copy. Farhop
+keeps nothing outside its own private folder, never backs up to the cloud, and
+there is no "keep app data" option. For the cleanest exit, tap **Settings →
+Security → Erase everything** first, then uninstall.
+
 ---
 
 ## For the developer

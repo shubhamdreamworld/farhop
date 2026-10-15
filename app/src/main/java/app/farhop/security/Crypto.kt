@@ -57,13 +57,25 @@ object Crypto {
         return DhKeyPair(priv.encoded, priv.generatePublicKey().encoded)
     }
 
-    fun dh(priv: ByteArray, peerPub: ByteArray): ByteArray {
-        val agreement = X25519Agreement()
-        agreement.init(X25519PrivateKeyParameters(priv, 0))
-        val out = ByteArray(agreement.agreementSize)
-        agreement.calculateAgreement(X25519PublicKeyParameters(peerPub, 0), out, 0)
-        return out
+    /**
+     * X25519 shared secret, or null for a malformed / small-order peer key
+     * (all-zero result). Never throws: peer keys come from the network.
+     */
+    fun dh(priv: ByteArray, peerPub: ByteArray): ByteArray? {
+        if (priv.size != KEY_BYTES || peerPub.size != KEY_BYTES) return null
+        return try {
+            val agreement = X25519Agreement()
+            agreement.init(X25519PrivateKeyParameters(priv, 0))
+            val out = ByteArray(agreement.agreementSize)
+            agreement.calculateAgreement(X25519PublicKeyParameters(peerPub, 0), out, 0)
+            if (out.all { it == 0.toByte() }) null else out
+        } catch (_: Exception) {
+            null
+        }
     }
+
+    /** Rejects the small-order / identity points that would make every agreement all-zero. */
+    fun isUsableX25519(pub: ByteArray): Boolean = dh(X25519PrivateKeyParameters(rng).encoded, pub) != null
 
     // ---- ML-KEM-768 ---------------------------------------------------------
 

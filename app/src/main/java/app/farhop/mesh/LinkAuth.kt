@@ -9,12 +9,13 @@ import app.farhop.security.Crypto
  *
  *   A ⇄ B : Probe(nonceA) / Probe(nonceB)                 — presence tags, no identity
  *   A ⇄ B : Hello(signPub, dhPub, kemPub, ephPub, …)       — clear (open mode) or sealed to the matched contact
- *   A → B : Auth( Ed25519_A( "farhop/auth/v2" ‖ nonceB ‖ nonceA ‖ signPubA ‖ signPubB ‖ ephPubA ) )
- *   B → A : Auth( Ed25519_B( "farhop/auth/v2" ‖ nonceA ‖ nonceB ‖ signPubB ‖ signPubA ‖ ephPubB ) )
+ *   A → B : Auth( Ed25519_A( "farhop/auth/v3" ‖ nonceB ‖ nonceA ‖ SHA-256(CBOR(HelloA)) ‖ signPubB ) )
+ *   B → A : Auth( Ed25519_B( "farhop/auth/v3" ‖ nonceA ‖ nonceB ‖ SHA-256(CBOR(HelloB)) ‖ signPubA ) )
  *
  * Each side signs the *peer's* nonce first, so a signature can never be
- * replayed onto another link or reflected back, and signs its own ephemeral
- * key so the forward-secret root below is bound to the authenticated identity.
+ * replayed onto another link or reflected back, and signs the hash of its
+ * whole Hello, so every field in it — DH key, KEM key, ephemeral key, name,
+ * relay flag, status — is authenticated, not just the signing key.
  *
  * Link secrets, identical on both sides:
  *   shared = X25519(ephA, ephB) ‖ X25519(staticA, staticB)
@@ -23,18 +24,21 @@ import app.farhop.security.Crypto
  *   root   = HKDF(shared, salt, "farhop/root/v2")    — seeds the per-contact forward-secret chain
  */
 object LinkAuth {
-    private val CTX = "farhop/auth/v2".toByteArray()
+    private val CTX = "farhop/auth/v3".toByteArray()
 
-    fun sign(me: LocalIdentity, myNonce: ByteArray, myEphPub: ByteArray, peerNonce: ByteArray, peerSignPub: ByteArray): ByteArray =
-        Crypto.sign(me.signPriv, CTX + peerNonce + myNonce + me.signPub + peerSignPub + myEphPub)
+    fun sign(me: LocalIdentity, myNonce: ByteArray, myHelloBytes: ByteArray, peerNonce: ByteArray, peerSignPub: ByteArray): ByteArray =
+        Crypto.sign(me.signPriv, CTX + peerNonce + myNonce + Crypto.sha256(myHelloBytes) + peerSignPub)
 
-    fun verify(me: LocalIdentity, myNonce: ByteArray, peerNonce: ByteArray, peer: HelloBody, sig: ByteArray): Boolean =
-        Crypto.verify(peer.signPub, CTX + myNonce + peerNonce + peer.signPub + me.signPub + peer.ephPub, sig)
+    fun verify(me: LocalIdentity, myNonce: ByteArray, peerNonce: ByteArray, peer: HelloBody, peerHelloBytes: ByteArray, sig: ByteArray): Boolean =
+        Crypto.verify(peer.signPub, CTX + myNonce + peerNonce + Crypto.sha256(peerHelloBytes) + me.signPub, sig)
 
     class Secrets(val voiceKey: ByteArray, val root: ByteArray)
 
-    fun secrets(me: LocalIdentity, myNonce: ByteArray, myEphPriv: ByteArray, peerNonce: ByteArray, peer: HelloBody): Secrets {
-        val shared = Crypto.dh(myEphPriv, peer.ephPub) + Crypto.dh(me.dhPriv, peer.dhPub)
+    /** Null when the peer sent an unusable X25519 key (the link is then dropped). */
+    fun secrets(me: LocalIdentity, myNonce: ByteArray, myEphPriv: ByteArray, peerNonce: ByteArray, peer: HelloBody): Secrets? {
+        val e = Crypto.dh(myEphPriv, peer.ephPub) ?: return null
+        val s = Crypto.dh(me.dhPriv, peer.dhPub) ?: return null
+        val shared = e + s
         val salt = if (Crypto.lexLess(me.signPub, peer.signPub)) myNonce + peerNonce else peerNonce + myNonce
         return Secrets(
             voiceKey = Crypto.hkdf(shared, salt, "farhop/voice/v2"),
