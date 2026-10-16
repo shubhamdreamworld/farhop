@@ -1,0 +1,10 @@
+# Farhop website: a static page in site/, deployed with `npx netlify-cli deploy --prod`.
+[build]
+  publish = "site"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"

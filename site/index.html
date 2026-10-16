@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Farhop — talk and message with no network</title>
+<meta name="description" content="Farhop is an offline walkie-talkie and messenger for Android. No internet, no SIM, no server: phones find each other over Bluetooth and Wi-Fi and carry each other's messages.">
+<meta property="og:title" content="Farhop — talk and message with no network">
+<meta property="og:description" content="Offline walkie-talkie and messenger for Android. End-to-end encrypted, works through other phones, free.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="stars" aria-hidden="true"></div>
+<div class="grid" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="#top" aria-label="Farhop home">
+    <svg class="mark" viewBox="0 0 108 108" aria-hidden="true">
+      <defs><radialGradient id="g" cx="40" cy="68" r="16" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2EE6C5" stop-opacity=".35"/><stop offset="1" stop-color="#2EE6C5" stop-opacity="0"/></radialGradient></defs>
+      <circle cx="40" cy="68" r="16" fill="url(#g)"/>
+      <path d="M42.26,55.2 A13,13 0 0,1 52.8,70.26" fill="none" stroke="#2EE6C5" stroke-width="4" stroke-linecap="round"/>
+      <path d="M43.65,47.32 A21,21 0 0,1 60.68,71.65" fill="none" stroke="#2EE6C5" stroke-width="4" stroke-linecap="round" opacity=".72"/>
+      <path d="M45.04,39.44 A29,29 0 0,1 68.56,73.04" fill="none" stroke="#2EE6C5" stroke-width="4" stroke-linecap="round" opacity=".42"/>
+      <circle cx="40" cy="68" r="6" fill="#2EE6C5"/>
+      <circle cx="76" cy="34" r="4.5" fill="#E7F7FF"/><circle cx="72" cy="78" r="4.5" fill="#E7F7FF" opacity=".8"/>
+    </svg>
+    <span>Farhop</span>
+  </a>
+  <nav class="links">
+    <a href="#features">Features</a>
+    <a href="#how">How it works</a>
+    <a href="#security">Security</a>
+    <a href="#versions">Versions</a>
+    <a class="pill" href="#download">Download</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="hero-text">
+      <p class="eyebrow"><span class="dot"></span> Works with no internet, no SIM, no server</p>
+      <h1>Talk and message<br><em>where the network ends.</em></h1>
+      <p class="lead">Farhop turns Android phones into a private mesh. Push-to-talk, texts, photos and short clips reach your friends over Bluetooth and Wi-Fi, and ride along on other Farhop phones when they are out of range. Everything is end-to-end encrypted, and nobody can talk to you until you both say yes.</p>
+      <div class="cta">
+        <a id="dl-hero" class="btn primary" href="https://github.com/shubhamdreamworld/farhop-releases/releases/latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Download for Android</span>
+          <small id="dl-hero-meta">latest version</small>
+        </a>
+        <a class="btn ghost" href="#how">See how it works</a>
+      </div>
+      <p class="fine">Free · Android 10 and newer · no account, no phone number</p>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div>
+      <div class="node me"></div>
+      <div class="node n1"></div><div class="node n2"></div><div class="node n3"></div><div class="node n4"></div>
+      <img class="phone" src="img/nearby.png" alt="" loading="eager">
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <h2>Everything a radio does. <em>Then some.</em></h2>
+    <p class="sub">Built for hikes, festivals, villages, blackouts and anywhere else the bars disappear.</p>
+    <div class="cards">
+      <article class="card">
+        <div class="ico">🎙️</div>
+        <h3>Push-to-talk</h3>
+        <p>Hold to talk, let go to listen. Clear voice over a direct link, with Walkie mode for channels, a hardware talk key, hands-free VOX and a 20-second replay.</p>
+      </article>
+      <article class="card">
+        <div class="ico">💬</div>
+        <h3>Messages that find a way</h3>
+        <p>Texts, every emoji, photos and short clips. Out of range? Your message hops phone to phone through the mesh and arrives when a path appears.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🤝</div>
+        <h3>Friends by consent</h3>
+        <p>Scan a code or meet nearby, then both tap Accept. Until then nobody can message you, see your name or follow your phone around.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🔐</div>
+        <h3>Sealed end to end</h3>
+        <p>Every message is encrypted for one person only, forward secret, with a post-quantum layer. Relays carry sealed bundles they cannot open.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🔋</div>
+        <h3>Easy on the battery</h3>
+        <p>Low-energy radio when idle, full speed when you are talking. A connection doctor fixes Bluetooth and Wi-Fi hiccups by itself.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🧳</div>
+        <h3>Groups and status</h3>
+        <p>Small private groups, a status line your friends can see, and a Chats list that stays readable at a glance.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="how" class="section how">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li>
+        <span class="n">1</span>
+        <div><h3>Install and set a passcode</h3><p>Open the APK, pick a 6-digit passcode, type your name. That is the whole sign-up. There is no account.</p></div>
+      </li>
+      <li>
+        <span class="n">2</span>
+        <div><h3>Add a friend once</h3><p>Stand next to them, show or scan a code, or turn on <em>Be discoverable</em> and add each other from Nearby. Both tap Accept.</p></div>
+      </li>
+      <li>
+        <span class="n">3</span>
+        <div><h3>Talk and message anywhere</h3><p>In range, it is instant. Out of range, messages travel through other Farhop phones and are delivered when they reach your friend, even days later.</p></div>
+      </li>
+    </ol>
+    <div class="shots">
+      <figure><img src="img/chats.png" alt="Chats list with requests and groups" loading="lazy"><figcaption>Chats</figcaption></figure>
+      <figure><img src="img/chat.png" alt="A sealed conversation" loading="lazy"><figcaption>Conversation</figcaption></figure>
+      <figure><img src="img/walkie.png" alt="Walkie mode with a large talk button" loading="lazy"><figcaption>Walkie mode</figcaption></figure>
+      <figure><img src="img/contact.png" alt="Contact page with verification" loading="lazy"><figcaption>Verify in person</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="security" class="section security">
+    <div class="sec-text">
+      <h2>Private by construction</h2>
+      <ul class="checks">
+        <li><b>End-to-end encryption</b> for every message, photo and clip. Only the recipient's keys can open it.</li>
+        <li><b>Forward secrecy</b>: keys roll daily, so an old message cannot be read later even if a phone is taken.</li>
+        <li><b>Post-quantum layer</b> (ML-KEM-768) on top of X25519, so recordings made today stay sealed tomorrow.</li>
+        <li><b>Nothing to track</b>: Farhop broadcasts a random name that changes every 15 minutes and recognises friends with private one-time tags.</li>
+        <li><b>Encrypted at rest</b>: an Argon2 passcode guards a vault, the database is SQLCipher, and five wrong passcodes erase the app.</li>
+        <li><b>Nothing leaves your phone</b>: no server, no analytics, no account, no internet permission needed to talk.</li>
+      </ul>
+    </div>
+    <figure class="sec-shot"><img src="img/privacy.png" alt="Visibility settings during setup" loading="lazy"></figure>
+  </section>
+
+  <section id="download" class="section download">
+    <div class="dl-card">
+      <div>
+        <p class="eyebrow"><span class="dot"></span> Latest version</p>
+        <h2 id="dl-version">Farhop</h2>
+        <p id="dl-notes" class="sub">Fetching the newest release…</p>
+      </div>
+      <div class="dl-actions">
+        <a id="dl-main" class="btn primary big" href="https://github.com/shubhamdreamworld/farhop-releases/releases/latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Download Farhop.apk</span>
+          <small id="dl-main-meta"></small>
+        </a>
+        <p class="fine">After downloading, open the file and allow installs from this source. Updates install over the old version and keep your friends and messages.</p>
+      </div>
+    </div>
+
+    <details class="install">
+      <summary>Installing step by step</summary>
+      <ol>
+        <li>Tap <b>Download Farhop.apk</b> above on the phone itself.</li>
+        <li>Open the downloaded file from the notification or your Files app.</li>
+        <li>If Android asks, allow this browser to install apps, then tap <b>Install</b>.</li>
+        <li>Open Farhop, choose a 6-digit passcode and your name, and allow the nearby-devices permissions it asks for.</li>
+        <li>Share the app with a friend from Settings → <b>Share Farhop</b>, or send them this page.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section id="versions" class="section versions">
+    <h2>All versions</h2>
+    <p class="sub">Every release, newest first. Phones on different versions may not link, so update together.</p>
+    <div id="versions-list" class="vlist"><p class="muted">Loading…</p></div>
+    <p class="fine">Releases are published on <a href="https://github.com/shubhamdreamworld/farhop-releases/releases">GitHub</a>.</p>
+  </section>
+
+  <section class="section faq">
+    <h2>Questions</h2>
+    <details><summary>How far does it reach?</summary><p>One hop is Bluetooth or Wi-Fi range, roughly 10 to 100 metres depending on the phones and walls. Beyond that, your message travels through other Farhop phones: every phone carries sealed bundles for others, so a town full of Farhop phones becomes a slow but working network. Live voice needs a direct link.</p></details>
+    <details><summary>Does it work with Bluetooth or Wi-Fi jammers?</summary><p>No app can transmit through a jammed radio. Farhop uses both Bluetooth and Wi-Fi and will use whichever still works, and your messages wait until a path reappears.</p></details>
+    <details><summary>Can anyone read my messages?</summary><p>No. Each message is sealed for one person. Phones in between carry it like a locked parcel. Even the Farhop author cannot read it: there is no server.</p></details>
+    <details><summary>Is it free? Where does it come from?</summary><p>Free, no ads, no account. Source and releases are on GitHub under shubhamdreamworld.</p></details>
+  </section>
+</main>
+
+<footer>
+  <p>Farhop · offline mesh walkie-talkie and messenger · <a href="https://github.com/shubhamdreamworld/farhop-releases">Releases</a></p>
+</footer>
+
+<script src="app.js" defer></script>
+</body>
+</html>
