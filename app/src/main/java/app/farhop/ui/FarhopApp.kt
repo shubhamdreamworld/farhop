@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,7 +85,7 @@ sealed interface Route {
 }
 
 @Composable
-fun FarhopApp(container: AppContainer, openContactId: String?) {
+fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: () -> Unit = {}) {
     val vm: MeshViewModel = viewModel(key = "mesh") { MeshViewModel(container) }
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -114,12 +115,6 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
         return
     }
 
-    // Gate 2: the screen lock (keys stay in memory, the mesh keeps running).
-    if (state.uiLocked) {
-        app.farhop.ui.lock.LockScreen(vm, onWiped = { restartFresh(context) })
-        return
-    }
-
     val needsOnboarding = state.identity == null || !state.settings.onboarded
     if (needsOnboarding) {
         OnboardingScreen(
@@ -143,8 +138,12 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
     }
 
     val nav = rememberNavController()
+    // A notification tap opens that chat once; the id is consumed so a lock/unlock or rotation cannot replay it.
     LaunchedEffect(openContactId) {
-        if (openContactId != null) nav.navigate(Route.Chat(openContactId))
+        if (openContactId != null) {
+            nav.navigate(Route.Chat(openContactId)) { launchSingleTop = true }
+            onContactOpened()
+        }
     }
 
     val backStack by nav.currentBackStackEntryAsState()
@@ -160,6 +159,9 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
     }
 
     val mx = MaterialTheme.farhop
+    // Gate 2: the screen lock is an *overlay*. The screens underneath stay composed, so a draft,
+    // the place you were, a camera result or a scan in progress all survive the lock.
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().voidBackground(MaterialTheme.colorScheme.background, mx.signal, mx.isDark)) {
         Box(Modifier.weight(1f)) {
             NavHost(
@@ -188,7 +190,7 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
                 }
                 composable<Route.GroupInfo> { entry ->
                     val r = entry.toRoute<Route.GroupInfo>()
-                    app.farhop.ui.group.GroupInfoScreen(container, state, r.groupId, onBack = { nav.popBackStack() }, onLeft = { nav.navigate(Route.Chats) { popUpTo<Route.Chats>() } })
+                    app.farhop.ui.group.GroupInfoScreen(container, state, r.groupId, onBack = { nav.popBackStack() }, onLeft = { nav.popBackStack<Route.Chats>(inclusive = false) })
                 }
                 composable<Route.Nearby> {
                     NearbyScreen(container, state, vm, onOpenChat = { nav.navigate(Route.Chat(it)) }, onOpenContact = { nav.navigate(Route.Contact(it)) })
@@ -208,6 +210,18 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
             }
         }
         if (showBar) BottomBar(nav, state)
+    }
+    if (state.uiLocked) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                // Swallow every touch so nothing underneath can be tapped through the lock.
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent() } } },
+        ) {
+            app.farhop.ui.lock.LockScreen(vm, onWiped = { restartFresh(context) })
+        }
+    }
     }
 }
 

@@ -85,7 +85,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun OnboardingScreen(vm: MeshViewModel, hasVault: Boolean, onDone: () -> Unit) {
     // Passcode first (it seals everything else), unless this phone already has one.
-    var step by remember { mutableIntStateOf(if (hasVault) 1 else 0) }
+    var step by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if (hasVault) 1 else 0) }
     var identity by remember { mutableStateOf<LocalIdentity?>(null) }
     val m = MaterialTheme.farhop
 

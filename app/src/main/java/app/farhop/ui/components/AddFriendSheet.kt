@@ -70,7 +70,11 @@ fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onCreateGroup: (
             Spacer(Modifier.height(18.dp))
             BigAction(Icons.Rounded.QrCodeScanner, "Scan their code", "Point the camera at the code on your friend's screen.") {
                 scope.launch {
-                    val raw = Qr.scan(context) ?: return@launch
+                    val raw = when (val s = Qr.scan(context)) {
+                        is Qr.ScanResult.Scanned -> s.text
+                        Qr.ScanResult.Cancelled -> return@launch
+                        is Qr.ScanResult.Unavailable -> { Toast.makeText(context, "Scanning isn't available on this phone. Turn on Be discoverable on both phones and add each other from Nearby instead.", Toast.LENGTH_LONG).show(); return@launch }
+                    }
                     val card = Qr.decodeCard(raw)
                     val mine = me ?: return@launch
                     val r = if (card == null) MessagesRepository.ImportResult.Invalid else container.messages.importCard(card, mine.signPub)

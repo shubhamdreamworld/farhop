@@ -80,6 +80,7 @@ fun LockScreen(vm: MeshViewModel, onWiped: () -> Unit) {
                 }
                 is Vault.Attempt.Wait -> waitUntil = System.currentTimeMillis() + r.waitMs
                 Vault.Attempt.Wiped -> { message = null; onWiped() }
+                Vault.Attempt.Unreadable -> message = "This phone can no longer open Farhop's vault (its secure key is gone). No passcode will work — use Forgot it? Erase to start fresh."
             }
             pin = ""
             busy = false

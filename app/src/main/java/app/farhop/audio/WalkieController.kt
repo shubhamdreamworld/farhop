@@ -232,7 +232,7 @@ class WalkieController(
         if (mode == PttEngine.Mode.RECEIVING) {
             busy(); return false
         }
-        if (!micAllowed()) {
+        if (!micAllowed() || androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             _events.tryEmit(Event.NO_MIC); buzz(BUZZ_BUSY); return false
         }
         val ch = st.channel

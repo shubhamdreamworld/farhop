@@ -207,10 +207,10 @@ class PttEngine(
                     maxOf(minBuf, FRAME_BYTES * 8),
                 )
             } catch (e: Exception) {
-                MeshLog.e("AudioRecord init failed", e); talking.set(false); _state.value = idle(); return@launch
+                MeshLog.e("AudioRecord init failed", e); if (vox == null) abandonFocus(); talking.set(false); _state.value = idle(); return@launch
             }
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                recorder.release(); talking.set(false); _state.value = idle(); return@launch
+                recorder.release(); if (vox == null) abandonFocus(); talking.set(false); _state.value = idle(); return@launch
             }
             // Manual PTT: one codec for the whole burst. VOX: a fresh codec per segment (Opus cannot resume after EOS).
             var codec: AudioCodec? = if (live && vox == null) pickSendCodec(endpoints) else null

@@ -142,7 +142,11 @@ fun ContactScreen(
                     ActionTile(Icons.Rounded.ChatBubble, "Message", Modifier.weight(1f), onClick = onOpenChat)
                     ActionTile(Icons.Rounded.QrCodeScanner, "Scan theirs", Modifier.weight(1f)) {
                         scope.launch {
-                            val raw = Qr.scan(context) ?: return@launch
+                            val raw = when (val s = Qr.scan(context)) {
+                                is Qr.ScanResult.Scanned -> s.text
+                                Qr.ScanResult.Cancelled -> return@launch
+                                is Qr.ScanResult.Unavailable -> { snackbar.showSnackbar("Scanning isn't available on this phone. Compare the fingerprints below in person and tap Mark as verified instead."); return@launch }
+                            }
                             val card = Qr.decodeCard(raw)
                             val me = state.identity ?: return@launch
                             val msg = when (val r = if (card == null) MessagesRepository.ImportResult.Invalid else container.messages.importCard(card, me.signPub)) {

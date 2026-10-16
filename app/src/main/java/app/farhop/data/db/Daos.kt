@@ -257,6 +257,17 @@ interface BundleDao {
     )
     suspend fun forDestination(peerId: String, now: Long, limit: Int): List<BundleEntity>
 
+    /** Same, skipping bundles already handed to the radio on the current link (not yet confirmed). */
+    @Query(
+        """
+        SELECT * FROM bundles b WHERE b.state = 0 AND b.dstId = :peerId AND b.expiresAt > :now
+          AND b.id NOT IN (:excluded)
+          AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.bundleId = b.id AND h.peerId = :peerId)
+        ORDER BY b.createdAt ASC LIMIT :limit
+        """
+    )
+    suspend fun forDestinationExcluding(peerId: String, now: Long, excluded: List<String>, limit: Int): List<BundleEntity>
+
     /**
      * Bundles we could hand to a relay: not theirs, not from them, spray copies
      * left, hops remaining, not already given. Smallest and soonest-to-expire first.

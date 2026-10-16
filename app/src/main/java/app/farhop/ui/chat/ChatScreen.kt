@@ -45,10 +45,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,12 +103,12 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val context = LocalContext.current
-    var draft by remember { mutableStateOf("") }
+    var draft by rememberSaveable { mutableStateOf("") }
     var showAttach by remember { mutableStateOf(false) }
     var preparing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var viewing by remember { mutableStateOf<MediaUi?>(null) }
-    var captureUri by remember { mutableStateOf<Uri?>(null) }
+    var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val link = state.authenticatedLinks.firstOrNull { it.nodeId == contactId }
     val relaysAvailable = state.authenticatedLinks.any { it.peerRelays && it.nodeId != contactId }
@@ -150,6 +152,11 @@ fun ChatScreen(
     var protection by remember { mutableStateOf(0) }
     LaunchedEffect(contactId, link, contact?.kemPub) { protection = container.messages.protectionFor(contactId) }
     LaunchedEffect(contactId) { container.messages.markRead(contactId) }
+    DisposableEffect(contactId) {
+        container.currentChatId.value = contactId
+        androidx.core.app.NotificationManagerCompat.from(context).cancel(contactId.hashCode())
+        onDispose { if (container.currentChatId.value == contactId) container.currentChatId.value = null }
+    }
     LaunchedEffect(messages.size) {
         container.messages.markRead(contactId)
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)

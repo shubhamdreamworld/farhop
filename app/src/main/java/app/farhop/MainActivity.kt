@@ -36,19 +36,28 @@ class MainActivity : ComponentActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
             FarhopTheme {
-                FarhopApp(container = container, openContactId = openContactId)
+                FarhopApp(container = container, openContactId = openContactId, onContactOpened = { openContactId = null; intent?.removeExtra(EXTRA_CONTACT_ID) })
             }
         }
     }
 
     private var stoppedAt = 0L
 
+    /** Set while the camera, gallery picker or code scanner is in front: coming back from those is not "being away". */
+    @Deprecated("Called by the activity-result machinery; kept to detect our own launches")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        MeshApp.container(this).ownActivityInFront = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
     override fun onStart() {
         super.onStart()
         val c = MeshApp.container(this)
         c.appForeground.value = true
         // Auto-lock: ask for the passcode again after being away for the configured time.
-        if (stoppedAt > 0 && c.vault.isUnlocked) {
+        val own = c.ownActivityInFront
+        c.ownActivityInFront = false
+        if (stoppedAt > 0 && c.vault.isUnlocked && !own) {
             lifecycleScope.launch {
                 val minutes = c.settings.current().lockAfterMinutes
                 if (System.currentTimeMillis() - stoppedAt >= minutes * 60_000L) c.vault.lockUi()

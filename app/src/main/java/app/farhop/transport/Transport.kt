@@ -50,8 +50,11 @@ interface Transport {
 
     fun connect(endpointId: String)
     fun disconnect(endpointId: String)
-    /** Fire-and-forget; returns false if the endpoint is not connected. */
-    fun send(endpointId: String, bytes: ByteArray): Boolean
+    /**
+     * Queues [bytes] for the endpoint and returns the payload id, or -1 when it is not
+     * connected. Completion arrives later as [TransportEvent.Sent] or [TransportEvent.SendFailed].
+     */
+    fun send(endpointId: String, bytes: ByteArray): Long
 }
 
 enum class TransportState { STOPPED, STARTING, RUNNING, ERROR }
@@ -73,6 +76,9 @@ sealed interface TransportEvent {
     data class ConnectFailed(val endpointId: String, val reason: String) : TransportEvent
     data class Disconnected(val endpointId: String) : TransportEvent
     class Data(val endpointId: String, val bytes: ByteArray) : TransportEvent
+    /** The radio confirmed the payload reached the endpoint. */
+    data class Sent(val endpointId: String, val payloadId: Long) : TransportEvent
+    data class SendFailed(val endpointId: String, val payloadId: Long) : TransportEvent
     /** [status] is the Nearby status code (-1 when unknown); [stage] is "advertise" or "discover". */
     data class Error(val message: String, val status: Int = -1, val stage: String = "") : TransportEvent
 }

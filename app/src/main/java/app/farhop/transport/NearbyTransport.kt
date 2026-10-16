@@ -21,6 +21,7 @@ import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -45,8 +46,15 @@ class NearbyTransport(
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
 
-    private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 256)
+    // Callbacks drop into an unbounded inbox; one pump forwards them with suspending emit, so a burst
+    // of payloads can never silently lose an AUTH, a slice or a Disconnected on a slow consumer.
+    private val inbox = Channel<TransportEvent>(Channel.UNLIMITED)
+    private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 64)
     override val events: SharedFlow<TransportEvent> = _events
+
+    init {
+        scope.launch { for (e in inbox) _events.emit(e) }
+    }
 
     private val _endpoints = MutableStateFlow<Map<String, Endpoint>>(emptyMap())
     override val endpoints: StateFlow<Map<String, Endpoint>> = _endpoints
@@ -60,8 +68,9 @@ class NearbyTransport(
     private var localName: String = ""
     private var wantDiscovery = true
     private var lowPower = false
-    private val retryJobs = HashMap<String, Job>()
-    private val attempts = HashMap<String, Int>()
+    // Touched from Nearby's callback thread and from the engine's dispatcher.
+    private val retryJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private val attempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val strategy = Strategy.P2P_CLUSTER
 
     private fun advertisingOptions() = AdvertisingOptions.Builder()
@@ -156,7 +165,7 @@ class NearbyTransport(
         val code = statusOf(e)
         MeshLog.e("nearby $stage failed: $code ${e.message}")
         _state.value = TransportState.ERROR
-        _events.tryEmit(TransportEvent.Error("Nearby $stage failed: ${e.message ?: "unknown"}", code, stage))
+        inbox.trySend(TransportEvent.Error("Nearby $stage failed: ${e.message ?: "unknown"}", code, stage))
     }
 
     override fun restartRadio() {
@@ -195,7 +204,7 @@ class NearbyTransport(
                 if (code == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) return@addOnFailureListener
                 MeshLog.w("requestConnection(${MeshLog.short(endpointId)}) failed: $code")
                 setState(endpointId, LinkState.FOUND)
-                _events.tryEmit(TransportEvent.ConnectFailed(endpointId, "status $code"))
+                inbox.trySend(TransportEvent.ConnectFailed(endpointId, "status $code"))
                 scheduleRetry(endpointId)
             }
     }
@@ -215,13 +224,16 @@ class NearbyTransport(
     override fun disconnect(endpointId: String) {
         client.disconnectFromEndpoint(endpointId)
         removeEndpoint(endpointId)
+        // Nearby does not call back for a disconnect we asked for; the engine still needs to forget the link.
+        inbox.trySend(TransportEvent.Disconnected(endpointId))
     }
 
-    override fun send(endpointId: String, bytes: ByteArray): Boolean {
-        if (_endpoints.value[endpointId]?.state != LinkState.CONNECTED) return false
-        client.sendPayload(endpointId, Payload.fromBytes(bytes))
-            .addOnFailureListener { e -> MeshLog.w("sendPayload failed: ${statusOf(e)}") }
-        return true
+    override fun send(endpointId: String, bytes: ByteArray): Long {
+        if (_endpoints.value[endpointId]?.state != LinkState.CONNECTED) return -1
+        val payload = Payload.fromBytes(bytes)
+        client.sendPayload(endpointId, payload)
+            .addOnFailureListener { e -> MeshLog.w("sendPayload failed: ${statusOf(e)}"); inbox.trySend(TransportEvent.SendFailed(endpointId, payload.id)) }
+        return payload.id
     }
 
     // ---- callbacks ----------------------------------------------------------
@@ -231,7 +243,7 @@ class NearbyTransport(
             if (info.serviceId != SERVICE_ID) return
             MeshLog.d("found ${MeshLog.short(endpointId)}")
             _endpoints.update { it + (endpointId to Endpoint(endpointId, info.endpointName, LinkState.FOUND, System.currentTimeMillis())) }
-            _events.tryEmit(TransportEvent.Found(endpointId, info.endpointName))
+            inbox.trySend(TransportEvent.Found(endpointId, info.endpointName))
             attempts.remove(endpointId)
             connect(endpointId)
         }
@@ -241,7 +253,7 @@ class NearbyTransport(
             // Only forget FOUND endpoints; a connected link outlives discovery.
             if (_endpoints.value[endpointId]?.state == LinkState.FOUND) {
                 removeEndpoint(endpointId)
-                _events.tryEmit(TransportEvent.Lost(endpointId))
+                inbox.trySend(TransportEvent.Lost(endpointId))
             }
         }
     }
@@ -264,12 +276,12 @@ class NearbyTransport(
                         it + (endpointId to ep.copy(state = LinkState.CONNECTED, connectedAt = System.currentTimeMillis()))
                     }
                     attempts.remove(endpointId)
-                    _events.tryEmit(TransportEvent.Connected(endpointId, name))
+                    inbox.trySend(TransportEvent.Connected(endpointId, name))
                 }
                 else -> {
                     MeshLog.w("connection to ${MeshLog.short(endpointId)} failed: ${result.status.statusCode}")
                     setState(endpointId, LinkState.FOUND)
-                    _events.tryEmit(TransportEvent.ConnectFailed(endpointId, "status ${result.status.statusCode}"))
+                    inbox.trySend(TransportEvent.ConnectFailed(endpointId, "status ${result.status.statusCode}"))
                     scheduleRetry(endpointId)
                 }
             }
@@ -278,7 +290,7 @@ class NearbyTransport(
         override fun onDisconnected(endpointId: String) {
             MeshLog.d("disconnected ${MeshLog.short(endpointId)}")
             removeEndpoint(endpointId)
-            _events.tryEmit(TransportEvent.Disconnected(endpointId))
+            inbox.trySend(TransportEvent.Disconnected(endpointId))
         }
     }
 
@@ -286,10 +298,16 @@ class NearbyTransport(
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
             if (payload.type != Payload.Type.BYTES) return
             val bytes = payload.asBytes() ?: return
-            _events.tryEmit(TransportEvent.Data(endpointId, bytes))
+            inbox.trySend(TransportEvent.Data(endpointId, bytes))
         }
 
-        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = Unit
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+            when (update.status) {
+                PayloadTransferUpdate.Status.SUCCESS -> inbox.trySend(TransportEvent.Sent(endpointId, update.payloadId))
+                PayloadTransferUpdate.Status.FAILURE, PayloadTransferUpdate.Status.CANCELED -> inbox.trySend(TransportEvent.SendFailed(endpointId, update.payloadId))
+                else -> Unit
+            }
+        }
     }
 
     // ---- helpers ------------------------------------------------------------

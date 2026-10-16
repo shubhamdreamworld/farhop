@@ -41,6 +41,14 @@ class MeshService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var receiverRegistered = false
+    private var started = false
+
+    /** A notification button on a service that is not running must not leave a background service behind. */
+    private fun actionDone(): Int {
+        if (started) return START_STICKY
+        stopSelf()
+        return START_NOT_STICKY
+    }
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -70,11 +78,11 @@ class MeshService : Service() {
             }
             ACTION_BOOST -> {
                 MeshApp.container(this).let { if (it.vault.isUnlocked) it.engine.boost() }
-                return START_STICKY
+                return actionDone()
             }
             ACTION_TALK_TOGGLE -> {
                 MeshApp.container(this).let { if (it.vault.isUnlocked) it.walkie.toggle() }
-                return START_STICKY
+                return actionDone()
             }
             ACTION_ACCEPT -> {
                 // "Accept" on a friend-request notification: say yes without opening the app.
@@ -82,15 +90,17 @@ class MeshService : Service() {
                 val c = MeshApp.container(this)
                 if (id != null && c.vault.isUnlocked) scope.launch { c.engine.consent(id) }
                 NotificationManagerCompat.from(this).cancel((id ?: "").hashCode())
-                return START_STICKY
+                return actionDone()
             }
         }
+        if (started) return START_STICKY // already running: a repeated start() must not stack collectors
         val container = MeshApp.container(this)
         if (!container.vault.isUnlocked) {
             // After a reboot the keys are gone until the passcode is entered; nothing to run yet.
             stopSelf()
             return START_NOT_STICKY
         }
+        started = true
         startForegroundCompat(buildServiceNotification())
         registerPowerInputs(container)
         container.doctor.start()
@@ -198,7 +208,10 @@ class MeshService : Service() {
     }
 
     private suspend fun notifyIncoming(m: IncomingMessage) {
-        val settings = MeshApp.container(this).settings.current()
+        val container = MeshApp.container(this)
+        // The chat that is open on screen shows the message itself; no banner on top of it.
+        if (m.kind == app.farhop.mesh.IncomingKind.MESSAGE && container.appForeground.value && container.currentChatId.value == m.contactId) return
+        val settings = container.settings.current()
         val open = PendingIntent.getActivity(
             this, 2,
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_CONTACT_ID, m.contactId),

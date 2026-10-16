@@ -52,14 +52,22 @@ object Qr {
         return Bitmap.createBitmap(pixels, sizePx, sizePx, Bitmap.Config.ARGB_8888)
     }
 
-    /** Opens the system scanner; null when cancelled or unavailable. */
-    suspend fun scan(context: Context): String? = suspendCancellableCoroutine { cont ->
+    sealed interface ScanResult {
+        class Scanned(val text: String) : ScanResult
+        data object Cancelled : ScanResult
+        /** No scanner on this phone (no Google Play services / scanner module) or it failed. */
+        class Unavailable(val reason: String) : ScanResult
+    }
+
+    /** Opens the system scanner. The result tells cancel and "cannot scan here" apart so the UI can say so. */
+    suspend fun scan(context: Context): ScanResult = suspendCancellableCoroutine { cont ->
+        app.farhop.MeshApp.container(context).ownActivityInFront = true
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
             .build()
         GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { if (cont.isActive) cont.resume(it.rawValue) }
-            .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
-            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+            .addOnSuccessListener { if (cont.isActive) cont.resume(it.rawValue?.let { t -> ScanResult.Scanned(t) } ?: ScanResult.Cancelled) }
+            .addOnCanceledListener { if (cont.isActive) cont.resume(ScanResult.Cancelled) }
+            .addOnFailureListener { e -> if (cont.isActive) cont.resume(ScanResult.Unavailable(e.message ?: "scanner unavailable")) }
     }
 }

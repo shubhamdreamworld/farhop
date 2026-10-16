@@ -35,6 +35,12 @@ class AppContainer(context: Context) {
     /** True while the activity is started; feeds the power policy and the auto-lock. */
     val appForeground = MutableStateFlow(false)
 
+    /** The 1:1 chat on screen right now, so its messages do not also raise a notification. */
+    val currentChatId = MutableStateFlow<String?>(null)
+
+    /** True while an activity Farhop itself launched (camera, picker, scanner) is in front; the auto-lock ignores that trip. */
+    @Volatile var ownActivityInFront = false
+
     /** True once MeshService runs with the microphone foreground type, so Walkie mode can capture with the screen off. */
     val micServiceReady = MutableStateFlow(false)
 
@@ -69,12 +75,13 @@ class AppContainer(context: Context) {
      * away (it cannot be opened by SQLCipher); contacts have to be re-added.
      */
     suspend fun createVault(passcode: String): Boolean {
-        val hadPlainDb = app.getDatabasePath(MeshDatabase.NAME).exists()
-        if (!vault.create(passcode)) return false
-        if (hadPlainDb) {
+        // The old plaintext database must go *before* the vault flips to UNLOCKED, because the UI
+        // starts observing the (lazily built, SQLCipher) database the moment it does.
+        if (app.getDatabasePath(MeshDatabase.NAME).exists()) {
             MeshLog.w("replacing pre-passcode database with an encrypted one")
             app.deleteDatabase(MeshDatabase.NAME)
         }
+        if (!vault.create(passcode)) return false
         onUnlocked()
         return true
     }
@@ -83,6 +90,7 @@ class AppContainer(context: Context) {
     suspend fun onUnlocked() {
         identityStore.migrateFrom(identityKeystore)
         identityStore.load()
+        mediaFiles.discardAllPlayables() // a clip left in the cache by a viewer the system killed
     }
 
     /** Wipes everything and leaves the process in a state where exiting is the only sane next step. */

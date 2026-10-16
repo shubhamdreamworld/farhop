@@ -47,6 +47,8 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
         data class Wrong(val remaining: Int, val waitMs: Long) : Attempt
         data class Wait(val waitMs: Long) : Attempt
         data object Wiped : Attempt
+        /** The sealed blob cannot be read on this phone any more (Keystore key gone, file corrupt): no passcode will ever work. */
+        data object Unreadable : Attempt
     }
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -105,8 +107,8 @@ class Vault(private val context: Context, private val keystore: KeystoreWrap) : 
 
     suspend fun unlock(passcode: String): Attempt = mutex.withLock {
         withContext(Dispatchers.Default) {
-            val header = readHeader() ?: return@withContext Attempt.Wrong(0, 0)
-            val inner = readInner(header) ?: return@withContext Attempt.Wrong(0, 0) // sealed blob unreadable: nothing to unlock
+            val header = readHeader() ?: return@withContext Attempt.Unreadable
+            val inner = readInner(header) ?: return@withContext Attempt.Unreadable
             val wait = waitFor(inner.misses, inner.lastMissAt)
             if (wait > 0) return@withContext Attempt.Wait(wait)
             val kek = derive(passcode, header.salt, header.memKb, header.iters, header.par)
