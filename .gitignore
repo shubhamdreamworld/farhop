@@ -17,3 +17,6 @@
 /keystore/
 /keystore.properties
 /dist/
+
+# Local Netlify folder
+.netlify
