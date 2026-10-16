@@ -1,0 +1,10 @@
+{
+  "name": "Farhop",
+  "short_name": "Farhop",
+  "description": "Offline walkie-talkie and messenger for Android.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#070c16",
+  "theme_color": "#070c16",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

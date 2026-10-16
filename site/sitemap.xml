@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://farhop.netlify.app/</loc>
+    <lastmod>2026-10-16</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image><image:loc>https://farhop.netlify.app/posters/farhop-og.png</image:loc><image:title>Farhop: talk and message where the network ends</image:title></image:image>
+    <image:image><image:loc>https://farhop.netlify.app/posters/farhop-1-square.png</image:loc><image:title>Farhop features poster</image:title></image:image>
+    <image:image><image:loc>https://farhop.netlify.app/posters/farhop-2-security-portrait.png</image:loc><image:title>Farhop security poster</image:title></image:image>
+    <image:image><image:loc>https://farhop.netlify.app/posters/farhop-3-why-square.png</image:loc><image:title>Why Farhop poster</image:title></image:image>
+    <image:image><image:loc>https://farhop.netlify.app/posters/farhop-4-how-story.png</image:loc><image:title>How Farhop works poster</image:title></image:image>
+  </url>
+</urlset>

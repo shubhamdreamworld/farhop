@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#05080f"/><stop offset="1" stop-color="#0d1a2a"/></linearGradient>
+    <radialGradient id="glow" cx="0.15" cy="0.15" r="0.6"><stop offset="0" stop-color="#2ee6c5" stop-opacity="0.2"/><stop offset="1" stop-color="#2ee6c5" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M64 0H0V64" fill="none" stroke="#2ef2ff" stroke-opacity="0.07"/></pattern>
+    <linearGradient id="btn" x1="0" x2="1"><stop offset="0" stop-color="#2ef2ff"/><stop offset="1" stop-color="#2ee6c5"/></linearGradient>
+  </defs>
+  <rect width="1080" height="1080" fill="url(#bg)"/>
+  <rect width="1080" height="1080" fill="url(#grid)"/>
+  <rect width="1080" height="1080" fill="url(#glow)"/>
+
+  <text x="72" y="110" font-size="30" fill="#2ee6c5" letter-spacing="4" font-weight="600">WHY FARHOP</text>
+
+  <!-- quote cards -->
+  <g>
+    <rect x="72" y="150" width="936" height="190" rx="28" fill="#0f1a2e" stroke="#2ef2ff" stroke-opacity="0.3"/>
+    <text x="110" y="222" font-size="110" fill="#2ef2ff" opacity="0.5">“</text>
+    <text x="180" y="230" font-size="46" font-weight="700" fill="#e7f1ff">No bars? No problem.</text>
+    <text x="180" y="290" font-size="28" fill="#9bb0cc">Your phones talk to each other directly. The network can be gone.</text>
+  </g>
+  <g>
+    <rect x="72" y="370" width="936" height="190" rx="28" fill="#0f1a2e" stroke="#2ef2ff" stroke-opacity="0.3"/>
+    <text x="110" y="442" font-size="110" fill="#2ef2ff" opacity="0.5">“</text>
+    <text x="180" y="450" font-size="46" font-weight="700" fill="#e7f1ff">Every phone is a post office.</text>
+    <text x="180" y="510" font-size="28" fill="#9bb0cc">Out of range? Your sealed message rides along on other Farhop phones.</text>
+  </g>
+  <g>
+    <rect x="72" y="590" width="936" height="190" rx="28" fill="#0f1a2e" stroke="#2ef2ff" stroke-opacity="0.3"/>
+    <text x="110" y="662" font-size="110" fill="#2ef2ff" opacity="0.5">“</text>
+    <text x="180" y="670" font-size="46" font-weight="700" fill="#e7f1ff">Only the people you choose.</text>
+    <text x="180" y="730" font-size="28" fill="#9bb0cc">Nobody can message you, see your name or follow you until you both say yes.</text>
+  </g>
+
+  <g font-size="27" fill="#c6d4e8">
+    <text x="72" y="850">Hikes · festivals · villages · blackouts · protests · ships · anywhere the signal dies</text>
+    <text x="72" y="898">Free · no ads · no account · no phone number · open releases on GitHub</text>
+  </g>
+
+  <rect x="72" y="950" width="560" height="76" rx="38" fill="url(#btn)"/>
+  <text x="352" y="999" font-size="30" font-weight="700" fill="#05080f" text-anchor="middle">Download free · farhop.netlify.app</text>
+  <g transform="translate(900 960) scale(0.9)">
+    <path d="M42.26,55.2 A13,13 0 0,1 52.8,70.26" fill="none" stroke="#2EE6C5" stroke-width="5" stroke-linecap="round"/>
+    <path d="M43.65,47.32 A21,21 0 0,1 60.68,71.65" fill="none" stroke="#2EE6C5" stroke-width="5" stroke-linecap="round" opacity="0.72"/>
+    <path d="M45.04,39.44 A29,29 0 0,1 68.56,73.04" fill="none" stroke="#2EE6C5" stroke-width="5" stroke-linecap="round" opacity="0.42"/>
+    <circle cx="40" cy="68" r="7" fill="#2EE6C5"/>
+  </g>
+</svg>

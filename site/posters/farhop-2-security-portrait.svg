@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#070c16"/><stop offset="1" stop-color="#0b1424"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.2" r="0.6"><stop offset="0" stop-color="#2ef2ff" stop-opacity="0.2"/><stop offset="1" stop-color="#2ef2ff" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M64 0H0V64" fill="none" stroke="#2ef2ff" stroke-opacity="0.07"/></pattern>
+    <linearGradient id="btn" x1="0" x2="1"><stop offset="0" stop-color="#2ef2ff"/><stop offset="1" stop-color="#2ee6c5"/></linearGradient>
+  </defs>
+  <rect width="1080" height="1350" fill="url(#bg)"/>
+  <rect width="1080" height="1350" fill="url(#grid)"/>
+  <rect width="1080" height="1350" fill="url(#glow)"/>
+
+  <!-- shield -->
+  <g transform="translate(540 250)">
+    <path d="M0,-150 L120,-105 V10 C120,95 60,150 0,175 C-60,150 -120,95 -120,10 V-105 Z" fill="#0f1a2e" stroke="#2ef2ff" stroke-width="4" stroke-opacity="0.8"/>
+    <path d="M-48,8 L-12,46 L58,-34" fill="none" stroke="#2ef2ff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle r="190" fill="none" stroke="#2ef2ff" stroke-opacity="0.15"/>
+    <circle r="240" fill="none" stroke="#2ef2ff" stroke-opacity="0.08"/>
+  </g>
+
+  <text x="540" y="520" font-size="30" fill="#2ee6c5" letter-spacing="4" font-weight="600" text-anchor="middle">FARHOP · PRIVATE BY CONSTRUCTION</text>
+  <text x="540" y="610" font-size="78" font-weight="700" fill="#e7f1ff" text-anchor="middle">Nobody in between</text>
+  <text x="540" y="696" font-size="78" font-weight="700" fill="#2ef2ff" text-anchor="middle">can read a word.</text>
+
+  <g font-size="31" fill="#c6d4e8">
+    <text x="110" y="800"><tspan fill="#2ef2ff" font-weight="700">✓</tspan>  End-to-end encryption on every message, photo and clip</text>
+    <text x="110" y="858"><tspan fill="#2ef2ff" font-weight="700">✓</tspan>  Forward secrecy: keys roll daily, old messages stay sealed</text>
+    <text x="110" y="916"><tspan fill="#2ef2ff" font-weight="700">✓</tspan>  Post-quantum layer (ML-KEM-768) on top of X25519</text>
+    <text x="110" y="974"><tspan fill="#2ef2ff" font-weight="700">✓</tspan>  Random radio name every 15 minutes, nothing to track</text>
+    <text x="110" y="1032"><tspan fill="#2ef2ff" font-weight="700">✓</tspan>  Encrypted vault with a passcode; 5 misses erase the app</text>
+    <text x="110" y="1090"><tspan fill="#2ef2ff" font-weight="700">✓</tspan>  No server, no account, no analytics, nothing leaves the phone</text>
+  </g>
+
+  <rect x="230" y="1170" width="620" height="80" rx="40" fill="url(#btn)"/>
+  <text x="540" y="1221" font-size="31" font-weight="700" fill="#05080f" text-anchor="middle">Get Farhop free · farhop.netlify.app</text>
+  <text x="540" y="1300" font-size="22" fill="#5f7391" text-anchor="middle">Offline walkie-talkie and messenger for Android</text>
+</svg>
