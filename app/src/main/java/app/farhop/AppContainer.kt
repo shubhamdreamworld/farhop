@@ -12,6 +12,7 @@ import app.farhop.identity.IdentityStore
 import app.farhop.media.MediaFiles
 import app.farhop.mesh.MeshEngine
 import app.farhop.security.KeystoreWrap
+import app.farhop.sos.SosController
 import app.farhop.security.Vault
 import app.farhop.transport.NearbyTransport
 import app.farhop.transport.NetworkDoctor
@@ -58,6 +59,8 @@ class AppContainer(context: Context) {
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
     val walkiePrefs by lazy { WalkiePrefs(app) }
+    /** Distress: sealed parcels to friends plus a raw Bluetooth beacon anyone hears; alarms for incoming ones. */
+    val sos by lazy { SosController(app, scope, engine, db = { db }, identity = identityStore, settings = settings) }
     /** Hardware-key / headset / notification push-to-talk, channels, VOX and the radio sounds. */
     val walkie by lazy {
         WalkieController(app, scope, walkiePrefs, ptt, engine, db = { db }, identity = identityStore).also { w ->

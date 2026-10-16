@@ -25,6 +25,8 @@ object Permissions {
         if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
 
     val microphone = listOf(Manifest.permission.RECORD_AUDIO)
+    /** Compass radar and SOS position. */
+    val location = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
     fun granted(context: Context, perms: List<String>): Boolean =
         perms.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }

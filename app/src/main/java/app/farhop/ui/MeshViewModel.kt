@@ -126,6 +126,10 @@ class MeshViewModel(private val c: AppContainer) : ViewModel() {
     fun setPowerMode(v: Int) = viewModelScope.launch { c.settings.setPowerMode(v) }
     fun setSprayCopies(v: Int) = viewModelScope.launch { c.settings.setSprayCopies(v) }
     fun setLockAfterMinutes(v: Int) = viewModelScope.launch { c.settings.setLockAfterMinutes(v) }
+    fun setNightMode(v: Boolean) = viewModelScope.launch { c.settings.setNightMode(v) }
+    fun setShareLocation(v: Boolean) = viewModelScope.launch { c.settings.setShareLocation(v) }
+    fun setAutoPlayNotes(v: Boolean) = viewModelScope.launch { c.settings.setAutoPlayNotes(v) }
+    fun setSosListen(v: Boolean) = viewModelScope.launch { c.settings.setSosListen(v) }
     fun boost() = c.engine.boost()
 
     fun keystoreLevel() = c.keystoreLevel()

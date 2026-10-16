@@ -106,6 +106,19 @@ class MeshService : Service() {
         container.doctor.start()
         container.engine.start()
         scope.launch { container.engine.incoming.collect { notifyIncoming(it) } }
+        container.sos.start()
+        scope.launch {
+            // Radar: a sealed "where I am" to every friend every few minutes while sharing is on.
+            while (true) {
+                val s = container.settings.current()
+                if (s.shareLocation) {
+                    val fix = runCatching { container.sos.locator.current(15_000) }.getOrNull()
+                    if (fix != null) runCatching { container.engine.sendWaypoint(app.farhop.protocol.Waypoint(fix.lat, fix.lon, fix.accuracyM, null, 0, System.currentTimeMillis())) }
+                }
+                kotlinx.coroutines.delay(if (s.shareLocation) 3L * 60 * 1000 else 60_000L)
+            }
+        }
+        scope.launch { container.sos.alarms.collect { alarm(it) } }
         scope.launch { container.appForeground.collect { fg -> container.engine.updatePower { it.copy(foreground = fg) } } }
         container.walkie.start()
         scope.launch {
@@ -222,6 +235,8 @@ class MeshService : Service() {
             app.farhop.mesh.IncomingKind.REQUEST -> "Friend request" to (if (private) "Someone nearby wants to be friends" else "${m.contactName} wants to be friends")
             app.farhop.mesh.IncomingKind.ACCEPTED -> "You're now friends" to (if (private) "A request was accepted" else "${m.contactName} accepted your request")
             app.farhop.mesh.IncomingKind.GROUP_INVITE -> "Group invite" to (if (private) "You were invited to a group" else "${m.contactName} invited you to ${m.groupName}")
+            app.farhop.mesh.IncomingKind.CHANNEL_MESSAGE -> (if (private) getString(R.string.notification_new_message) else m.groupName ?: "Channel") to (if (private) "Open Farhop to read it" else "${m.contactName}: new message")
+            app.farhop.mesh.IncomingKind.WAYPOINT -> "Pin from ${if (private) "a friend" else m.contactName}" to (if (private) "Open the radar to see it" else (m.groupName ?: "A place to find"))
             app.farhop.mesh.IncomingKind.GROUP_MESSAGE -> (if (private) getString(R.string.notification_new_message) else m.groupName ?: "Group") to (if (private) "Open Farhop to read it" else "${m.contactName}: new message")
             else -> (if (private) getString(R.string.notification_new_message) else m.contactName) to (if (private) "Open Farhop to read it" else "New encrypted message")
         }
@@ -247,6 +262,31 @@ class MeshService : Service() {
         val n = builder.build()
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             NotificationManagerCompat.from(this).notify(m.contactId.hashCode(), n)
+        }
+    }
+
+    /** A distress call: loud tone, vibration and a notification that opens the SOS screen, however the phone is set. */
+    private fun alarm(ev: app.farhop.data.db.SosEventEntity) {
+        val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        runCatching { app.farhop.audio.Tones.alarm(attrs) }
+        runCatching {
+            val v = getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            v?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 150, 400, 150, 800), -1))
+        }
+        val open = PendingIntent.getActivity(this, 7, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, "sos"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val where = if (ev.lat != null && ev.lon != null) " · position attached" else ""
+        val n = NotificationCompat.Builder(this, MeshApp.CHANNEL_SOS)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(if (ev.tier == 0) "SOS from ${ev.senderName}" else "SOS nearby")
+            .setContentText((ev.note ?: "Someone needs help") + where + (ev.battery?.let { " · battery $it%" } ?: ""))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            NotificationManagerCompat.from(this).notify(("sos" + ev.senderId).hashCode(), n)
         }
     }
 

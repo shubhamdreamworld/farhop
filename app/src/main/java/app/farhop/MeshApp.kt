@@ -29,6 +29,13 @@ class MeshApp : Application() {
             },
         )
         nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_SOS, "SOS alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Distress calls from friends and nearby phones"
+                setBypassDnd(true)
+                enableVibration(true)
+            },
+        )
+        nm.createNotificationChannel(
             NotificationChannel(CHANNEL_MESSAGES, getString(R.string.notification_channel_messages), NotificationManager.IMPORTANCE_HIGH).apply {
                 description = getString(R.string.notification_channel_messages_desc)
             },
@@ -38,6 +45,7 @@ class MeshApp : Application() {
     companion object {
         const val CHANNEL_MESH = "mesh"
         const val CHANNEL_MESSAGES = "messages"
+        const val CHANNEL_SOS = "sos"
 
         fun container(context: Context): AppContainer = (context.applicationContext as MeshApp).container
     }

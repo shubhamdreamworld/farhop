@@ -130,6 +130,26 @@ class MessagesRepository(
     /** Removes one message here; with [everyone], on the other person's phone too. */
     suspend fun deleteMessage(messageId: String, everyone: Boolean): Boolean = engine.deleteMessage(messageId, everyone)
 
+    // ---- field: SOS, radar, channels ----------------------------------------
+
+    fun sosEvents(): Flow<List<app.farhop.data.db.SosEventEntity>> = db.sos().observeRecent(System.currentTimeMillis() - 24L * 60 * 60 * 1000)
+    fun waypoints(): Flow<List<app.farhop.data.db.WaypointEntity>> = db.waypoints().observeRecent(System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000)
+    suspend fun dropPin(w: app.farhop.protocol.Waypoint, toContactId: String?): Boolean = engine.sendWaypoint(w, toContactId = toContactId)
+    /** One live-position ping to every friend now (the service repeats it while sharing is on). */
+    /** One live-position ping now; [fixProvider] is the SOS controller's locator. */
+    suspend fun shareLocationNow(fixProvider: suspend () -> app.farhop.sos.Locator.Fix? = { null }): Boolean {
+        val fix = fixProvider() ?: return false
+        return engine.sendWaypoint(app.farhop.protocol.Waypoint(fix.lat, fix.lon, fix.accuracyM, null, 0, System.currentTimeMillis()))
+    }
+    suspend fun setStarred(contactId: String, v: Boolean) = db.contacts().setStarred(contactId, v)
+
+    fun channels(): Flow<List<app.farhop.data.db.ChannelEntity>> = db.channels().observeLive(System.currentTimeMillis())
+    fun channel(id: String): Flow<app.farhop.data.db.ChannelEntity?> = db.channels().observe(id)
+    fun channelMessages(id: String): Flow<List<Message>> = db.messages().observeChannel(id).map { list -> list.map { it.toMessage() } }
+    suspend fun joinChannel(name: String, passphrase: String, lifetimeMs: Long): String? = engine.joinChannel(name, passphrase, lifetimeMs)
+    suspend fun leaveChannel(id: String) = engine.leaveChannel(id)
+    suspend fun sendToChannel(id: String, text: String): String? = engine.sendChannelText(id, text)
+
     /** Clears the chat on this phone and hides it until something new arrives. */
     suspend fun deleteConversation(contactId: String) {
         engine.deleteConversationMedia(contactId)

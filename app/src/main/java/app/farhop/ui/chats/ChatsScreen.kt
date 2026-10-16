@@ -73,8 +73,12 @@ fun ChatsScreen(
     onOpenGroup: (String) -> Unit,
     onFindPeople: () -> Unit,
     onCreateGroup: () -> Unit,
+    onOpenChannel: (String) -> Unit = {},
 ) {
     val conversations by container.messages.conversations().collectAsStateWithLifecycle(initialValue = emptyList())
+    val channels by container.messages.channels().collectAsStateWithLifecycle(initialValue = emptyList())
+    var showJoinChannel by remember { mutableStateOf(false) }
+    if (showJoinChannel) app.farhop.ui.channel.JoinChannelSheet(container, onJoined = { showJoinChannel = false; onOpenChannel(it) }, onDismiss = { showJoinChannel = false })
     val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
@@ -158,6 +162,28 @@ fun ChatsScreen(
                     }
                 }
             }
+
+            // Ephemeral channels: shared rooms that vanish on a timer.
+            item(key = "ch-label") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel("Channels")
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showJoinChannel = true }) { Text("+ Join", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            if (channels.isEmpty()) item(key = "ch-empty") { Text("Rooms for a trip or an event: everyone with the name and passphrase is in.", style = MaterialTheme.typography.bodySmall, color = m.textFaint, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) }
+            items(channels, key = { "ch-" + it.id }) { ch ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenChannel(ch.id) }.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(app.farhop.ui.components.avatarColor(ch.hue, m.isDark)), contentAlignment = Alignment.Center) { Text("#", style = MaterialTheme.typography.titleMedium, color = OnAccentInk, fontWeight = FontWeight.Bold) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(ch.name, style = MaterialTheme.typography.titleMedium)
+                        val left = ch.expiresAt - System.currentTimeMillis()
+                        Text(if (left > 3_600_000) "Vanishes in ${left / 3_600_000} h" else "Vanishes in ${(left / 60_000).coerceAtLeast(1)} min", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    }
+                }
+            }
+            item(key = "ch-gap") { Spacer(Modifier.height(8.dp)) }
 
             val requests = conversations.filter { it.pendingMine && !it.blocked }
             if (requests.isNotEmpty()) {

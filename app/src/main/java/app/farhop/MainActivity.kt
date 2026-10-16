@@ -21,12 +21,15 @@ import app.farhop.ui.theme.FarhopTheme
 class MainActivity : ComponentActivity() {
 
     private var openContactId by mutableStateOf<String?>(null)
+    /** "sos" / "radar": a screen to open from a notification. */
+    private var openScreen by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         openContactId = contactIdFrom(intent)
+        openScreen = intent?.getStringExtra(EXTRA_OPEN)?.takeIf { it == "sos" || it == "radar" }
         val container = MeshApp.container(this)
 
         setContent {
@@ -35,8 +38,8 @@ class MainActivity : ComponentActivity() {
                 if (settings?.blockScreenshots == true) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
-            FarhopTheme {
-                FarhopApp(container = container, openContactId = openContactId, onContactOpened = { openContactId = null; intent?.removeExtra(EXTRA_CONTACT_ID) })
+            FarhopTheme(night = settings?.nightMode == true) {
+                FarhopApp(container = container, openContactId = openContactId, onContactOpened = { openContactId = null; intent?.removeExtra(EXTRA_CONTACT_ID) }, openScreen = openScreen, onScreenOpened = { openScreen = null; intent?.removeExtra(EXTRA_OPEN) })
             }
         }
     }
@@ -87,6 +90,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         openContactId = contactIdFrom(intent)
+        openScreen = intent.getStringExtra(EXTRA_OPEN)?.takeIf { it == "sos" || it == "radar" }
     }
 
     /** Any app can start this activity with extras; only a well-formed node id is honoured. */
@@ -95,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_CONTACT_ID = "contactId"
+        const val EXTRA_OPEN = "open"
         private val NODE_ID_HEX = Regex("^[0-9a-f]{32}$")
     }
 }

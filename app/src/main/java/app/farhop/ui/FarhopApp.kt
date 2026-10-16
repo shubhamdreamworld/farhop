@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.SettingsVoice
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Emergency
+import androidx.compose.material.icons.outlined.Emergency
 import androidx.compose.material.icons.rounded.SettingsVoice
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -82,10 +84,14 @@ sealed interface Route {
     @Serializable data class GroupInfo(val groupId: String) : Route
     @Serializable data object CreateGroup : Route
     @Serializable data object Walkie : Route
+    @Serializable data object Field : Route
+    @Serializable data object Sos : Route
+    @Serializable data object Radar : Route
+    @Serializable data class Channel(val channelId: String) : Route
 }
 
 @Composable
-fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: () -> Unit = {}) {
+fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: () -> Unit = {}, openScreen: String? = null, onScreenOpened: () -> Unit = {}) {
     val vm: MeshViewModel = viewModel(key = "mesh") { MeshViewModel(container) }
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -145,14 +151,23 @@ fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: 
             onContactOpened()
         }
     }
+    LaunchedEffect(openScreen) {
+        when (openScreen) {
+            "sos" -> nav.navigate(Route.Sos) { launchSingleTop = true }
+            "radar" -> nav.navigate(Route.Radar) { launchSingleTop = true }
+            else -> return@LaunchedEffect
+        }
+        onScreenOpened()
+    }
 
     val backStack by nav.currentBackStackEntryAsState()
     val dest = backStack?.destination
-    val showBar = dest == null || listOf(Route.Chats, Route.Nearby, Route.Talk, Route.Settings).any { r ->
+    val showBar = dest == null || listOf(Route.Chats, Route.Nearby, Route.Talk, Route.Field, Route.Settings).any { r ->
         when (r) {
             Route.Chats -> dest.hasRoute<Route.Chats>()
             Route.Nearby -> dest.hasRoute<Route.Nearby>()
             Route.Talk -> dest.hasRoute<Route.Talk>()
+            Route.Field -> dest.hasRoute<Route.Field>()
             Route.Settings -> dest.hasRoute<Route.Settings>()
             else -> false
         }
@@ -179,6 +194,7 @@ fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: 
                         onOpenGroup = { nav.navigate(Route.Group(it)) },
                         onFindPeople = { nav.navigate(Route.Nearby) { launchSingleTop = true } },
                         onCreateGroup = { nav.navigate(Route.CreateGroup) },
+                        onOpenChannel = { nav.navigate(Route.Channel(it)) },
                     )
                 }
                 composable<Route.CreateGroup> {
@@ -197,6 +213,13 @@ fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: 
                 }
                 composable<Route.Talk> { TalkScreen(container, state, onOpenWalkie = { nav.navigate(Route.Walkie) { launchSingleTop = true } }) }
                 composable<Route.Walkie> { app.farhop.ui.walkie.WalkieScreen(container, state, onClose = { nav.popBackStack() }) }
+                composable<Route.Field> { app.farhop.ui.field.FieldScreen(container, state, vm, onOpenRadar = { nav.navigate(Route.Radar) { launchSingleTop = true } }, onOpenSos = { nav.navigate(Route.Sos) { launchSingleTop = true } }) }
+                composable<Route.Sos> { app.farhop.ui.sos.SosScreen(container, onBack = { nav.popBackStack() }, onOpenRadar = { nav.navigate(Route.Radar) { launchSingleTop = true } }) }
+                composable<Route.Radar> { app.farhop.ui.radar.RadarScreen(container, state, vm, onBack = { nav.popBackStack() }) }
+                composable<Route.Channel> { entry ->
+                    val r = entry.toRoute<Route.Channel>()
+                    app.farhop.ui.channel.ChannelScreen(container, state, r.channelId, onBack = { nav.popBackStack() })
+                }
                 composable<Route.Settings> { SettingsScreen(vm, state, container, onOpenHelp = { nav.navigate(Route.Help) }) }
                 composable<Route.Help> { app.farhop.ui.help.HelpScreen(onBack = { nav.popBackStack() }) }
                 composable<Route.Chat> { entry ->
@@ -242,6 +265,7 @@ private fun BottomBar(nav: NavHostController, state: MeshUiState) {
             Tab(Route.Chats, "Chats", Icons.Outlined.ChatBubbleOutline, Icons.Rounded.ChatBubble),
             Tab(Route.Nearby, "Nearby", Icons.Outlined.Radar, Icons.Rounded.Radar),
             Tab(Route.Talk, "Talk", Icons.Outlined.SettingsVoice, Icons.Rounded.SettingsVoice),
+            Tab(Route.Field, "Field", Icons.Outlined.Emergency, Icons.Rounded.Emergency),
             Tab(Route.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
         )
     }
@@ -262,6 +286,7 @@ private fun BottomBar(nav: NavHostController, state: MeshUiState) {
                     Route.Chats -> dest?.hasRoute<Route.Chats>() == true
                     Route.Nearby -> dest?.hasRoute<Route.Nearby>() == true
                     Route.Talk -> dest?.hasRoute<Route.Talk>() == true
+                    Route.Field -> dest?.hasRoute<Route.Field>() == true
                     Route.Settings -> dest?.hasRoute<Route.Settings>() == true
                     else -> false
                 }

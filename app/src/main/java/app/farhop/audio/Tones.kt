@@ -22,6 +22,8 @@ object Tones {
     fun busy(attrs: AudioAttributes) = play(attrs, seq(330f to 90, 0f to 60, 330f to 90), gain = 0.35f)
     /** Short tick on key down. */
     fun key(attrs: AudioAttributes) = play(attrs, seq(1_760f to 25), gain = 0.2f)
+    /** SOS: three rising two-tone bursts, loud enough to hear through a pocket. */
+    fun alarm(attrs: AudioAttributes) = play(attrs, seq(880f to 160, 1_320f to 160, 0f to 90, 880f to 160, 1_320f to 160, 0f to 90, 880f to 160, 1_760f to 320), gain = 0.9f)
 
     private fun seq(vararg notes: Pair<Float, Int>): ShortArray {
         val total = notes.sumOf { it.second } * RATE / 1000

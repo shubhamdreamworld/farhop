@@ -171,6 +171,27 @@ private val DarkExtras = FarhopExtras(
     isDark = true,
 )
 
+/**
+ * Night operations: true black (OLED pixels off) with red and amber light only,
+ * so dark-adapted eyes keep their night vision and the screen is invisible from afar.
+ */
+private val NightScheme: ColorScheme = DarkScheme.copy(
+    primary = Color(0xFFFF4B3A), onPrimary = Color.Black, primaryContainer = Color(0xFF3A0A06), onPrimaryContainer = Color(0xFFFFB3A8),
+    secondary = Color(0xFFFFA726), onSecondary = Color.Black, tertiary = Color(0xFFFF8A65), onTertiary = Color.Black,
+    background = Color.Black, onBackground = Color(0xFFFF6B5A), surface = Color.Black, onSurface = Color(0xFFFF6B5A),
+    surfaceVariant = Color(0xFF140404), onSurfaceVariant = Color(0xFFC2423A), surfaceContainer = Color(0xFF0C0202),
+    surfaceContainerHigh = Color(0xFF140404), surfaceContainerHighest = Color(0xFF1E0606), surfaceContainerLow = Color(0xFF070101), surfaceContainerLowest = Color.Black,
+    outline = Color(0x33FF4B3A), outlineVariant = Color(0x33FF4B3A), error = Color(0xFFFFA726), onError = Color.Black,
+)
+
+private val NightExtras = FarhopExtras(
+    signal = Color(0xFFFF4B3A), signalDeep = Color(0xFFD63A2C), onSignal = Color.Black,
+    queued = Color(0xFFFFA726), onQueued = Color.Black, verified = Color(0xFFFF8A65), danger = Color(0xFFFFA726),
+    void = Color.Black, surface2 = Color(0xFF0C0202), surface3 = Color(0xFF140404), surface4 = Color(0xFF1E0606),
+    line = Color(0x33FF4B3A), lineBright = Color(0x66FF4B3A), textMuted = Color(0xFFC2423A), textFaint = Color(0xFF7A2C27),
+    bubbleOut = Color(0xFF2A0804), bubbleOutDeep = Color(0xFF1A0402), bubbleIn = Color(0xFF140404), isDark = true,
+)
+
 private val LightExtras = FarhopExtras(
     signal = FarhopColors.SignalLight,
     signalDeep = Color(0xFF0A7383),
@@ -231,10 +252,11 @@ fun rememberReducedMotion(): Boolean {
 @Composable
 fun FarhopTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    night: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val scheme = if (darkTheme) DarkScheme else LightScheme
-    val extras = if (darkTheme) DarkExtras else LightExtras
+    val scheme = if (night) NightScheme else if (darkTheme) DarkScheme else LightScheme
+    val extras = if (night) NightExtras else if (darkTheme) DarkExtras else LightExtras
     val reduced = rememberReducedMotion()
     CompositionLocalProvider(LocalFarhopExtras provides extras, LocalReducedMotion provides reduced) {
         MaterialTheme(colorScheme = scheme, typography = FarhopTypography, shapes = FarhopShapes) {
