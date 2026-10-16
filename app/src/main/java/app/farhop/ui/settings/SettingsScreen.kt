@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.farhop.BuildConfig
 import app.farhop.audio.Transcriber
 import app.farhop.security.KeystoreWrap
@@ -207,6 +208,7 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
             }
 
             SectionLabel("Voice", Modifier.padding(top = 12.dp))
+            WalkieCard(container.walkie)
             VoiceCard(vm, s.voiceTextLanguage)
 
             SectionLabel("Security", Modifier.padding(top = 12.dp))
@@ -275,6 +277,57 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
             confirmButton = { TextButton(onClick = { if (name.trim().length >= 2) vm.rename(name); renaming = false }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/**
+ * One switch turns the phone into a walkie-talkie; the rest only appears once
+ * it is on. Every row is one sentence of plain English.
+ */
+@Composable
+private fun WalkieCard(walkie: app.farhop.audio.WalkieController) {
+    val m = MaterialTheme.farhop
+    val scope = rememberCoroutineScope()
+    val w by walkie.settings.collectAsStateWithLifecycle()
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp), accent = if (w.enabled) m.signal else null) {
+        Column {
+            ToggleRow(
+                "Walkie mode",
+                "Hold the volume-down key to talk, even with the screen off or from a headset button. Tap it once to keep talking, tap again to stop.",
+                w.enabled,
+            ) { scope.launch { walkie.setEnabled(it) } }
+            if (w.enabled) {
+                Hairline()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text("Talk key", style = MaterialTheme.typography.titleSmall)
+                    Text("Which volume key talks while Farhop is open. The other one still changes the volume.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModeChip("Volume down", w.talkKey == app.farhop.audio.TalkKey.VOLUME_DOWN) { scope.launch { walkie.setTalkKey(app.farhop.audio.TalkKey.VOLUME_DOWN) } }
+                        ModeChip("Volume up", w.talkKey == app.farhop.audio.TalkKey.VOLUME_UP) { scope.launch { walkie.setTalkKey(app.farhop.audio.TalkKey.VOLUME_UP) } }
+                    }
+                }
+                Hairline()
+                ToggleRow("Radio sounds", "A short beep when you let go, a chime when someone starts talking, two low buzzes when the channel is busy.", w.rogerBeep) { scope.launch { walkie.setRogerBeep(it) } }
+                Hairline()
+                ToggleRow(
+                    "Voice-activated (VOX)",
+                    "Transmits by itself when you speak, hands free, while the Walkie screen is open. Off: only the key or the button transmits.",
+                    w.voxEnabled,
+                ) { scope.launch { walkie.setVoxEnabled(it) } }
+                if (w.voxEnabled) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        SliderRow(
+                            "VOX sensitivity",
+                            when { w.voxSensitivity < 34 -> "Low · needs a clear voice"; w.voxSensitivity < 67 -> "Medium"; else -> "High · picks up quiet speech" },
+                            w.voxSensitivity.toFloat(), 0f..100f, 0,
+                        ) { scope.launch { walkie.setVoxSensitivity(it.toInt()) } }
+                        Text("Lower it if background noise keeps triggering it.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+        }
     }
 }
 

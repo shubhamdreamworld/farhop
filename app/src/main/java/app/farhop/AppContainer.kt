@@ -3,6 +3,8 @@ package app.farhop
 import android.content.Context
 import app.farhop.audio.PttEngine
 import app.farhop.audio.Transcriber
+import app.farhop.audio.WalkieController
+import app.farhop.audio.WalkiePrefs
 import app.farhop.data.MessagesRepository
 import app.farhop.data.SettingsRepository
 import app.farhop.data.db.MeshDatabase
@@ -33,6 +35,9 @@ class AppContainer(context: Context) {
     /** True while the activity is started; feeds the power policy and the auto-lock. */
     val appForeground = MutableStateFlow(false)
 
+    /** True once MeshService runs with the microphone foreground type, so Walkie mode can capture with the screen off. */
+    val micServiceReady = MutableStateFlow(false)
+
     val identityKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_IDENTITY) } // pre-passcode builds sealed the identity with this
     val vaultKeystore by lazy { KeystoreWrap(KeystoreWrap.ALIAS_VAULT) }
     val vault by lazy { Vault(app, vaultKeystore) }
@@ -46,6 +51,13 @@ class AppContainer(context: Context) {
     val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps()) }
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
+    val walkiePrefs by lazy { WalkiePrefs(app) }
+    /** Hardware-key / headset / notification push-to-talk, channels, VOX and the radio sounds. */
+    val walkie by lazy {
+        WalkieController(app, scope, walkiePrefs, ptt, engine, db = { db }, identity = identityStore).also { w ->
+            w.micAllowed = { appForeground.value || micServiceReady.value }
+        }
+    }
     val messages by lazy { MessagesRepository(db, vault, engine) }
 
     /** Keystore level shown in Settings; the vault key is the one that matters now. */

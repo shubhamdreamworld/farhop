@@ -80,6 +80,7 @@ sealed interface Route {
     @Serializable data class Group(val groupId: String) : Route
     @Serializable data class GroupInfo(val groupId: String) : Route
     @Serializable data object CreateGroup : Route
+    @Serializable data object Walkie : Route
 }
 
 @Composable
@@ -134,7 +135,7 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
 
     // The connection doctor watches radios and permissions even while the mesh is off,
     // so the Nearby screen can say *why* nothing is happening.
-    LaunchedEffect(Unit) { container.doctor.start() }
+    LaunchedEffect(Unit) { container.doctor.start(); container.walkie.start() }
 
     // Auto-start the mesh once per process when allowed.
     LaunchedEffect(state.settings.meshAutoStart) {
@@ -192,7 +193,8 @@ fun FarhopApp(container: AppContainer, openContactId: String?) {
                 composable<Route.Nearby> {
                     NearbyScreen(container, state, vm, onOpenChat = { nav.navigate(Route.Chat(it)) }, onOpenContact = { nav.navigate(Route.Contact(it)) })
                 }
-                composable<Route.Talk> { TalkScreen(container, state) }
+                composable<Route.Talk> { TalkScreen(container, state, onOpenWalkie = { nav.navigate(Route.Walkie) { launchSingleTop = true } }) }
+                composable<Route.Walkie> { app.farhop.ui.walkie.WalkieScreen(container, state, onClose = { nav.popBackStack() }) }
                 composable<Route.Settings> { SettingsScreen(vm, state, container, onOpenHelp = { nav.navigate(Route.Help) }) }
                 composable<Route.Help> { app.farhop.ui.help.HelpScreen(onBack = { nav.popBackStack() }) }
                 composable<Route.Chat> { entry ->
