@@ -60,6 +60,9 @@ interface ContactDao {
     @Query("UPDATE contacts SET archivedAt = :at WHERE nodeId = :id")
     suspend fun setArchived(id: String, at: Long?)
 
+    @Query("UPDATE contacts SET starred = :v WHERE nodeId = :id")
+    suspend fun setStarred(id: String, v: Boolean)
+
     @Query("DELETE FROM contacts WHERE nodeId = :id")
     suspend fun delete(id: String)
 }
@@ -152,6 +155,18 @@ interface MessageDao {
 
     @Query("UPDATE messages SET state = :state, deliveredAt = :at WHERE id = :id")
     suspend fun setDelivered(id: String, state: Int, at: Long)
+
+    @Query("UPDATE messages SET deliveredHops = :hops WHERE id = :id")
+    suspend fun setDeliveredHops(id: String, hops: Int)
+
+    @Query("SELECT * FROM messages WHERE channelId = :channelId ORDER BY createdAt ASC")
+    fun observeChannel(channelId: String): Flow<List<MessageEntity>>
+
+    @Query("DELETE FROM messages WHERE channelId = :channelId")
+    suspend fun deleteChannelMessages(channelId: String)
+
+    @Query("DELETE FROM messages WHERE channelId IS NOT NULL AND expiresAt < :now")
+    suspend fun expireChannelMessages(now: Long): Int
 
     @Query("UPDATE messages SET deliveredCount = deliveredCount + 1 WHERE id = :id")
     suspend fun bumpDelivered(id: String)
@@ -252,7 +267,7 @@ interface BundleDao {
         """
         SELECT * FROM bundles b WHERE b.state = 0 AND b.dstId = :peerId AND b.expiresAt > :now
           AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.bundleId = b.id AND h.peerId = :peerId)
-        ORDER BY b.createdAt ASC LIMIT :limit
+        ORDER BY b.priority ASC, b.createdAt ASC LIMIT :limit
         """
     )
     suspend fun forDestination(peerId: String, now: Long, limit: Int): List<BundleEntity>
@@ -263,7 +278,7 @@ interface BundleDao {
         SELECT * FROM bundles b WHERE b.state = 0 AND b.dstId = :peerId AND b.expiresAt > :now
           AND b.id NOT IN (:excluded)
           AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.bundleId = b.id AND h.peerId = :peerId)
-        ORDER BY b.createdAt ASC LIMIT :limit
+        ORDER BY b.priority ASC, b.createdAt ASC LIMIT :limit
         """
     )
     suspend fun forDestinationExcluding(peerId: String, now: Long, excluded: List<String>, limit: Int): List<BundleEntity>
@@ -278,7 +293,7 @@ interface BundleDao {
           AND b.expiresAt > :now AND b.hops < b.maxHops AND b.copies > 1
           AND (b.receivedFrom IS NULL OR b.receivedFrom != :peerId)
           AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.bundleId = b.id AND h.peerId = :peerId)
-        ORDER BY b.kind ASC, b.sizeBytes ASC, b.expiresAt ASC LIMIT :limit
+        ORDER BY b.priority ASC, b.sizeBytes ASC, b.expiresAt ASC LIMIT :limit
         """
     )
     suspend fun forRelay(peerId: String, now: Long, limit: Int): List<BundleEntity>
@@ -336,7 +351,7 @@ interface BundleDao {
     @Query(
         """
         SELECT * FROM bundles WHERE state = 0 AND origin = 1
-        ORDER BY (CASE WHEN srcId IN (:trusted) THEN 1 ELSE 0 END) ASC, forwardCount DESC, expiresAt ASC, receivedAt ASC LIMIT :limit
+        ORDER BY (CASE WHEN srcId IN (:trusted) THEN 1 ELSE 0 END) ASC, priority DESC, forwardCount DESC, expiresAt ASC, receivedAt ASC LIMIT :limit
         """
     )
     suspend fun evictionCandidates(trusted: List<String>, limit: Int): List<BundleEntity>
@@ -453,4 +468,61 @@ interface GroupDao {
 
     @Query("SELECT COUNT(*) FROM group_delivery WHERE messageId = :messageId AND delivered = 1")
     suspend fun deliveredCount(messageId: String): Int
+}
+
+@Dao
+interface ChannelDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(c: ChannelEntity)
+
+    @Query("SELECT * FROM channels WHERE id = :id")
+    suspend fun get(id: String): ChannelEntity?
+
+    @Query("SELECT * FROM channels WHERE expiresAt > :now ORDER BY lastActivityAt DESC")
+    suspend fun live(now: Long): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE expiresAt > :now ORDER BY lastActivityAt DESC")
+    fun observeLive(now: Long): Flow<List<ChannelEntity>>
+
+    @Query("SELECT * FROM channels WHERE id = :id")
+    fun observe(id: String): Flow<ChannelEntity?>
+
+    @Query("UPDATE channels SET lastActivityAt = :at WHERE id = :id")
+    suspend fun touch(id: String, at: Long)
+
+    @Query("DELETE FROM channels WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT id FROM channels WHERE expiresAt <= :now")
+    suspend fun expiredIds(now: Long): List<String>
+}
+
+@Dao
+interface WaypointDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(w: WaypointEntity)
+
+    @Query("SELECT * FROM waypoints WHERE at > :since ORDER BY at DESC")
+    fun observeRecent(since: Long): Flow<List<WaypointEntity>>
+
+    @Query("DELETE FROM waypoints WHERE at < :olderThan")
+    suspend fun purge(olderThan: Long): Int
+
+    @Query("DELETE FROM waypoints WHERE contactId = :contactId")
+    suspend fun deleteFor(contactId: String)
+}
+
+@Dao
+interface SosDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(e: SosEventEntity)
+
+    @Query("SELECT * FROM sos_events WHERE at > :since ORDER BY at DESC")
+    fun observeRecent(since: Long): Flow<List<SosEventEntity>>
+
+    @Query("UPDATE sos_events SET cancelled = 1 WHERE senderId = :senderId")
+    suspend fun cancelFrom(senderId: String)
+
+    @Query("DELETE FROM sos_events WHERE at < :olderThan")
+    suspend fun purge(olderThan: Long): Int
 }

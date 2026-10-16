@@ -5,6 +5,9 @@ import app.farhop.data.SettingsRepository
 import app.farhop.data.db.BundleEntity
 import app.farhop.data.db.BundleOrigin
 import app.farhop.data.db.BundleState
+import app.farhop.data.db.ChannelEntity
+import app.farhop.data.db.SosEventEntity
+import app.farhop.data.db.WaypointEntity
 import app.farhop.data.db.ContactEntity
 import app.farhop.data.db.EncounterEntity
 import app.farhop.data.db.GroupDeliveryEntity
@@ -29,6 +32,9 @@ import app.farhop.protocol.Bundle
 import app.farhop.protocol.BundleCodec
 import app.farhop.protocol.BundleKind
 import app.farhop.protocol.BundleMode
+import app.farhop.protocol.ChannelCodec
+import app.farhop.protocol.SosBody
+import app.farhop.protocol.Waypoint
 import app.farhop.protocol.Frame
 import app.farhop.protocol.FrameType
 import app.farhop.protocol.GroupCard
@@ -100,6 +106,8 @@ object IncomingKind {
     const val ACCEPTED = 2
     const val GROUP_INVITE = 3
     const val GROUP_MESSAGE = 4
+    const val CHANNEL_MESSAGE = 5
+    const val WAYPOINT = 6
 }
 
 class IncomingMessage(
@@ -317,6 +325,10 @@ class MeshEngine(
                 db.handoffs().purge(now - HANDOFF_RETENTION_MS)
                 chains.advance(now, settings.ttlMillis)
                 db.media().purgeOrphans(now - ORPHAN_CHUNK_RETENTION_MS)
+                db.waypoints().purge(now - WAYPOINT_RETENTION_MS)
+                db.sos().purge(now - SOS_RETENTION_MS)
+                db.messages().expireChannelMessages(now)
+                for (id in db.channels().expiredIds(now)) { db.messages().deleteChannelMessages(id); db.channels().delete(id); channelKeys.remove(id) }
                 for (id in db.media().stalePending(now - SETTLED_RETENTION_MS)) {
                     db.media().deleteChunks(id); db.media().delete(id); files.delete(id)
                 }
@@ -900,6 +912,7 @@ class MeshEngine(
                 createdAt = bundle.h.created, expiresAt = bundle.h.expires, hops = bundle.hops, maxHops = bundle.h.maxHops,
                 copies = bundle.copies, kind = bundle.h.kind, mode = bundle.h.mode, bytes = bytes, sizeBytes = bytes.size,
                 state = BundleState.HELD, origin = origin, receivedFrom = receivedFrom, receivedAt = System.currentTimeMillis(),
+                priority = BundleKind.priority(bundle.h.kind),
             ),
         )
     }
@@ -1026,6 +1039,15 @@ class MeshEngine(
             return
         }
 
+        // A channel broadcast we can read is delivered *and* carried on: every member needs it.
+        if (ChannelCodec.isChannel(bundle)) {
+            val dstHex = bundle.h.dst.toHex()
+            val key = channelKey(dstHex)
+            if (key != null) {
+                ChannelCodec.open(bundle, key)?.let { payload -> deliverChannel(me, bundle, payload, dstHex) }
+            }
+        }
+
         val settings = settingsRepo.current()
         if (!settings.relayEnabled) return
         if (bundle.hops + 1 > bundle.h.maxHops) return
@@ -1135,6 +1157,7 @@ class MeshEngine(
                     if (own.contactId != senderId || !own.outgoing) return
                     db.bundles().setState(acked, BundleState.DELIVERED)
                     db.messages().setDelivered(acked, MessageState.DELIVERED, now)
+                    payload.hops?.let { if (it in 0..BundleCodec.MAX_HOPS_CAP) db.messages().setDeliveredHops(acked, it) }
                 } else {
                     val d = db.groups().delivery(acked) ?: return
                     if (d.memberId != senderId) return
@@ -1223,6 +1246,22 @@ class MeshEngine(
                     db.media().refreshReceived(mediaId)
                     tryAssemble(me, c, mediaId)
                 }
+            }
+            BundleKind.SOS -> {
+                val c = existing ?: return
+                if (!c.mutual) return
+                val body = payload.sos ?: return
+                recordSos(senderId, c.name, body, tier = 0, bundle = bundle)
+            }
+            BundleKind.WAYPOINT -> {
+                val c = existing ?: return
+                if (!c.mutual) return
+                val w = payload.waypoint ?: return
+                if (w.lat !in -90.0..90.0 || w.lon !in -180.0..180.0) return
+                val slot = if (w.kind == 0 && w.label == null) "live" else bundle.h.id.toHex()
+                val at = w.at.coerceAtMost(now)
+                db.waypoints().upsert(WaypointEntity(senderId, slot, w.lat, w.lon, w.accuracyM, w.label?.take(60), w.kind, at, w.groupId?.toHex()))
+                if (slot != "live") _incoming.tryEmit(IncomingMessage(senderId, c.name, null, IncomingKind.WAYPOINT, groupName = w.label))
             }
             BundleKind.DELETE -> {
                 // Either side of a 1:1 chat may remove a message from both phones.
@@ -1367,15 +1406,156 @@ class MeshEngine(
         }
     }
 
-    private fun mediaLabel(mime: String) = if (Media.isVideo(mime)) "🎬 Video" else "📷 Photo"
+    private fun mediaLabel(mime: String) = when {
+        Media.isVideo(mime) -> "🎬 Video"
+        Media.isAudio(mime) -> "🎙️ Voice note"
+        else -> "📷 Photo"
+    }
 
-    private suspend fun sendAck(me: LocalIdentity, to: Target, original: Bundle) = sendAckFor(me, to, original.h.id)
+    private suspend fun sendAck(me: LocalIdentity, to: Target, original: Bundle) = sendAckFor(me, to, original.h.id, original.hops)
 
-    private suspend fun sendAckFor(me: LocalIdentity, to: Target, bundleId: ByteArray) {
+    /** The receipt names the bundle and how far it travelled; relays carry it back sealed, so they learn nothing. */
+    private suspend fun sendAckFor(me: LocalIdentity, to: Target, bundleId: ByteArray, hops: Int = 0) {
         val settings = settingsRepo.current()
-        val ack = seal(me, to, BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = bundleId), settings, copies = CONTROL_COPIES) ?: return
+        val ack = seal(me, to, BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = bundleId, hops = hops), settings, copies = CONTROL_COPIES, useChain = false) ?: return
         storeBundle(ack, BundleOrigin.LOCAL, receivedFrom = null)
         pushToAllLinks()
+    }
+
+    // ---- SOS ----------------------------------------------------------------
+
+    /** Distress received, for the service to sound the alarm and for the SOS screen. */
+    private val _sos = MutableSharedFlow<SosEventEntity>(extraBufferCapacity = 16)
+    val sos: SharedFlow<SosEventEntity> = _sos
+
+    /**
+     * Two tiers at once: a sealed parcel to every friend (full detail, many
+     * copies, max hops) and a flood on the universal channel that any Farhop
+     * phone, paired or not, can read and relay. [cancel] sends the all-clear.
+     */
+    suspend fun sendSos(body: SosBody): Boolean {
+        val me = identityStore.current ?: return false
+        val settings = settingsRepo.current()
+        val payload = Payload(senderSignPub = me.signPub, senderName = me.name, sos = body)
+        var any = false
+        for (f in db.contacts().friends()) {
+            seal(me, f.target(), BundleKind.SOS, payload, settings, copies = BundleCodec.MAX_COPIES, ttlMillis = SOS_TTL_MS, maxHops = BundleCodec.MAX_HOPS_CAP, useChain = false)
+                ?.let { storeBundle(it, BundleOrigin.LOCAL, receivedFrom = null); any = true }
+        }
+        val flood = ChannelCodec.seal(me, ChannelCodec.universalKey, BundleKind.SOS, payload, SOS_TTL_MS, BundleCodec.MAX_HOPS_CAP, BundleCodec.MAX_COPIES)
+        storeBundle(flood, BundleOrigin.LOCAL, receivedFrom = null)
+        // Our own shout shows in our list too, so we can see it went out.
+        db.sos().upsert(SosEventEntity(flood.h.id.toHex(), me.nodeIdHex, me.name, body.lat, body.lon, body.accuracyM, body.battery, body.note, body.at, tier = 1, cancelled = body.cancel))
+        post { pushToAllLinks() }
+        return true || any
+    }
+
+    private suspend fun recordSos(senderId: String, senderName: String, body: SosBody, tier: Int, bundle: Bundle) {
+        if (body.cancel) { db.sos().cancelFrom(senderId); return }
+        val ev = SosEventEntity(bundle.h.id.toHex(), senderId, senderName, body.lat, body.lon, body.accuracyM, body.battery, body.note?.take(200), body.at.coerceAtMost(System.currentTimeMillis()), tier, hops = bundle.hops)
+        db.sos().upsert(ev)
+        if (body.lat != null && body.lon != null) db.waypoints().upsert(WaypointEntity(senderId, "sos", body.lat, body.lon, body.accuracyM, "SOS", kind = 9, at = ev.at))
+        _sos.tryEmit(ev)
+    }
+
+    // ---- waypoints ----------------------------------------------------------
+
+    /** My position to every friend (live ping) or a pin to one friend / a whole group. */
+    suspend fun sendWaypoint(w: Waypoint, toContactId: String? = null, groupId: String? = null): Boolean {
+        val me = identityStore.current ?: return false
+        val settings = settingsRepo.current()
+        val targets: List<Target> = when {
+            toContactId != null -> listOfNotNull(db.contacts().get(toContactId)?.takeIf { it.mutual && !it.blocked }?.target())
+            groupId != null -> db.groups().members(groupId).filter { it.nodeId != me.nodeIdHex }.map { it.target() }
+            else -> db.contacts().friends().map { it.target() }
+        }
+        if (targets.isEmpty()) return false
+        val payload = Payload(senderSignPub = me.signPub, senderName = me.name, waypoint = w)
+        val live = w.kind == 0 && w.label == null
+        for (t in targets) {
+            seal(me, t, BundleKind.WAYPOINT, payload, settings, copies = if (live) 1 else CONTROL_COPIES, ttlMillis = if (live) LIVE_POSITION_TTL_MS else settings.ttlMillis, useChain = false)
+                ?.let { storeBundle(it, BundleOrigin.LOCAL, receivedFrom = null) }
+        }
+        post { pushToAllLinks() }
+        return true
+    }
+
+    // ---- ephemeral channels -------------------------------------------------
+
+    /** Channel keys decrypted once per process; the universal SOS channel is always present. */
+    private val channelKeys = HashMap<String, ByteArray>()
+    @Volatile private var channelKeysLoaded = false
+
+    private suspend fun loadChannelKeys() {
+        if (channelKeysLoaded) return
+        channelKeysLoaded = true
+        channelKeys[ChannelCodec.universalId.toHex()] = ChannelCodec.universalKey
+        for (c in db.channels().live(System.currentTimeMillis())) {
+            storageCipher.unwrap(c.keyEnc)?.let { channelKeys[c.id] = it }
+        }
+    }
+
+    private suspend fun channelKey(idHex: String): ByteArray? { loadChannelKeys(); return channelKeys[idHex] }
+
+    /** Joins (or creates) a channel from its name and passphrase; both sides derive the same key. */
+    suspend fun joinChannel(name: String, passphrase: String, lifetimeMs: Long): String? {
+        val clean = name.trim().removePrefix("#").take(MAX_NAME_CHARS)
+        if (clean.isEmpty() || passphrase.trim().length < 4) return null
+        val key = ChannelCodec.key(clean, passphrase)
+        val id = ChannelCodec.id(key).toHex()
+        val now = System.currentTimeMillis()
+        loadChannelKeys()
+        channelKeys[id] = key
+        db.channels().upsert(ChannelEntity(id, "#$clean", storageCipher.wrap(key), now, now + lifetimeMs.coerceIn(60_000L, 14L * 24 * 60 * 60 * 1000), hueOf(id), now))
+        return id
+    }
+
+    suspend fun leaveChannel(id: String) {
+        channelKeys.remove(id)
+        db.messages().deleteChannelMessages(id)
+        db.channels().delete(id)
+    }
+
+    suspend fun sendChannelText(channelId: String, text: String): String? {
+        val me = identityStore.current ?: return null
+        val c = db.channels().get(channelId) ?: return null
+        val key = channelKey(channelId) ?: return null
+        val body = Wire.clip(text.trim())
+        if (body.isEmpty()) return null
+        val settings = settingsRepo.current()
+        val ttl = (c.expiresAt - System.currentTimeMillis()).coerceIn(60_000L, settings.ttlMillis)
+        val bundle = ChannelCodec.seal(me, key, BundleKind.CHANNEL, Payload(senderSignPub = me.signPub, senderName = me.name, text = body), ttl, settings.maxHops, settings.sprayCopies)
+        val id = bundle.h.id.toHex()
+        val now = System.currentTimeMillis()
+        storeBundle(bundle, BundleOrigin.LOCAL, receivedFrom = null)
+        db.messages().insert(MessageEntity(id, me.nodeIdHex, outgoing = true, bodyEnc = storageCipher.wrap(body.toByteArray()), createdAt = now, state = MessageState.RELAYED, kind = BundleKind.CHANNEL, expiresAt = bundle.h.expires, channelId = channelId))
+        db.channels().touch(channelId, now)
+        post { pushToAllLinks() }
+        return id
+    }
+
+    private suspend fun deliverChannel(me: LocalIdentity, bundle: Bundle, payload: Payload, channelId: String) {
+        val senderId = bundle.h.src.toHex()
+        if (senderId == me.nodeIdHex) return
+        if (db.contacts().get(senderId)?.blocked == true) return
+        val now = System.currentTimeMillis()
+        val senderName = payload.senderName.trim().take(MAX_NAME_CHARS).ifEmpty { "Unnamed" }
+        when (bundle.h.kind) {
+            BundleKind.SOS -> {
+                val body = payload.sos ?: return
+                if (!settingsRepo.current().sosListen) return
+                recordSos(senderId, senderName, body, tier = 1, bundle = bundle)
+            }
+            BundleKind.CHANNEL -> {
+                val text = payload.text ?: return
+                val id = bundle.h.id.toHex()
+                if (db.channels().get(channelId) == null) return
+                db.messages().insert(MessageEntity(id, senderId, outgoing = false, bodyEnc = storageCipher.wrap(Wire.clip(text).toByteArray()), createdAt = bundle.h.created.coerceAtMost(now), state = MessageState.RECEIVED, kind = BundleKind.CHANNEL, expiresAt = bundle.h.expires, channelId = channelId))
+                db.channels().touch(channelId, now)
+                _incoming.tryEmit(IncomingMessage(senderId, senderName, id, IncomingKind.CHANNEL_MESSAGE, groupId = channelId, groupName = db.channels().get(channelId)?.name))
+            }
+            else -> Unit
+        }
     }
 
     private suspend fun onHave(link: Link, id: ByteArray) {
@@ -1589,6 +1769,10 @@ class MeshEngine(
         /** How long an unidentified, non-relay link may wait for the peer to recognise us. */
         private const val HANDSHAKE_GRACE_MS = 6_000L
         private const val STATUS_TTL_MS = 24L * 60 * 60 * 1000
+        private const val SOS_TTL_MS = 24L * 60 * 60 * 1000
+        private const val LIVE_POSITION_TTL_MS = 60L * 60 * 1000
+        private const val WAYPOINT_RETENTION_MS = 3L * 24 * 60 * 60 * 1000
+        private const val SOS_RETENTION_MS = 7L * 24 * 60 * 60 * 1000
         private const val MAINTENANCE_INTERVAL_MS = 60_000L
         private const val POWER_TICK_MS = 5_000L
         /** Longer than the longest bundle lifetime, so a replayed bundle is still recognised. */

@@ -49,6 +49,14 @@ data class MeshSettings(
     val statusText: String = "",
     /** Minutes in the background before the passcode is asked again (0 = every time). */
     val lockAfterMinutes: Int = 5,
+    /** Night operations: true-black screens with red/amber light, for dark-adapted eyes and OLED battery. */
+    val nightMode: Boolean = false,
+    /** Send my position to friends every few minutes while the app runs (radar). */
+    val shareLocation: Boolean = false,
+    /** Voice notes from starred friends play out loud the moment they arrive. */
+    val autoPlayNotes: Boolean = true,
+    /** Listen for universal (unpaired) SOS beacons and relay them. */
+    val sosListen: Boolean = true,
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -70,6 +78,10 @@ class SettingsRepository(private val context: Context) {
         val spray = intPreferencesKey("spray_copies")
         val status = stringPreferencesKey("status_text")
         val lockAfter = intPreferencesKey("lock_after_minutes")
+        val night = booleanPreferencesKey("night_mode")
+        val shareLoc = booleanPreferencesKey("share_location")
+        val autoPlay = booleanPreferencesKey("auto_play_notes")
+        val sosListen = booleanPreferencesKey("sos_listen")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -89,6 +101,10 @@ class SettingsRepository(private val context: Context) {
             sprayCopies = p[K.spray] ?: d.sprayCopies,
             statusText = p[K.status] ?: d.statusText,
             lockAfterMinutes = p[K.lockAfter] ?: d.lockAfterMinutes,
+            nightMode = p[K.night] ?: d.nightMode,
+            shareLocation = p[K.shareLoc] ?: d.shareLocation,
+            autoPlayNotes = p[K.autoPlay] ?: d.autoPlayNotes,
+            sosListen = p[K.sosListen] ?: d.sosListen,
         )
     }
 
@@ -108,6 +124,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSprayCopies(v: Int) = context.store.edit { it[K.spray] = v.coerceIn(1, 8) }
     suspend fun setStatusText(v: String) = context.store.edit { it[K.status] = v.trim().take(MAX_STATUS_CHARS) }
     suspend fun setLockAfterMinutes(v: Int) = context.store.edit { it[K.lockAfter] = v.coerceIn(0, 24 * 60) }
+    suspend fun setNightMode(v: Boolean) = context.store.edit { it[K.night] = v }
+    suspend fun setShareLocation(v: Boolean) = context.store.edit { it[K.shareLoc] = v }
+    suspend fun setAutoPlayNotes(v: Boolean) = context.store.edit { it[K.autoPlay] = v }
+    suspend fun setSosListen(v: Boolean) = context.store.edit { it[K.sosListen] = v }
 
     companion object {
         const val MAX_STATUS_CHARS = 60

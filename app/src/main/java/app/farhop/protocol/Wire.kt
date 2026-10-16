@@ -105,6 +105,21 @@ object BundleKind {
     const val MEDIA_CHUNK = 11
     /** "Remove this message on your side too"; `ackOf` names the message. Either party may send it. */
     const val DELETE = 12
+    /** Distress: position, battery, note; sealed to each friend (private tier) or on the universal channel. */
+    const val SOS = 13
+    /** A position pin or a "where I am" ping, sealed to one friend. */
+    const val WAYPOINT = 14
+    /** Broadcast on an ephemeral channel: symmetric key from name + passphrase, flooded to everyone, opened by members. */
+    const val CHANNEL = 15
+
+    /** Relay and delivery order (lower first), after the spec's Emergency > Audio > Text > Media. */
+    fun priority(kind: Int): Int = when (kind) {
+        SOS -> 0
+        ACK, REQUEST, ACCEPT, DELETE -> 1
+        TEXT, STATUS, WAYPOINT, GROUP_TEXT, GROUP_INVITE, GROUP_LEAVE, CHANNEL -> 2
+        MEDIA_META -> 2
+        else -> 3
+    }
 }
 
 /** One group member as carried inside an invite. KEM keys travel in Hellos, so only their hash is here. */
@@ -133,6 +148,8 @@ object BundleMode {
     const val RATCHET = 2
     /** An ML-KEM-768 encapsulation to the recipient's KEM key (post-quantum). */
     const val PQ = 4
+    /** Sealed with a shared channel key instead of a recipient's keys; `dst` is the channel id, `eph` carries the nonce. */
+    const val CHANNEL = 8
 }
 
 /**
@@ -286,6 +303,39 @@ data class Payload(
     val media: MediaMeta? = null,
     /** MEDIA_CHUNK: one slice. */
     val chunk: MediaChunk? = null,
+    /** ACK: how many hops the acknowledged bundle had travelled when it arrived (three-state receipts). */
+    val hops: Int? = null,
+    /** SOS: where and how the sender is. */
+    val sos: SosBody? = null,
+    /** WAYPOINT: a position. */
+    val waypoint: Waypoint? = null,
+    /** CHANNEL (inside the channel ciphertext): nothing extra; `text` carries the message. */
+)
+
+/** A distress message. Position is optional: a phone without a fix still shouts. */
+@Serializable
+class SosBody(
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val accuracyM: Int? = null,
+    val battery: Int? = null,
+    val note: String? = null,
+    val at: Long,
+    /** True when the alarm was cancelled ("I am fine now"). */
+    val cancel: Boolean = false,
+)
+
+/** A pin or a live-position ping. [kind]: 0 = where I am, 1 = rendezvous, 2 = hazard, 3 = camp. */
+@Serializable
+class Waypoint(
+    val lat: Double,
+    val lon: Double,
+    val accuracyM: Int? = null,
+    val label: String? = null,
+    val kind: Int = 0,
+    val at: Long,
+    /** Set when the pin is meant for a whole group (fan-out per member). */
+    @ByteString val groupId: ByteArray? = null,
 )
 
 /**
@@ -333,15 +383,20 @@ object Media {
     const val MIME_VIDEO = "video/mp4"
 
     fun isVideo(mime: String) = mime.startsWith("video/")
+    fun isAudio(mime: String) = mime.startsWith("audio/")
+    /** Farhop voice note: a run of Opus packets, see [app.farhop.audio.VoiceNote]. */
+    const val MIME_NOTE = "audio/x-farhop-note"
+    const val MAX_NOTE_BYTES = 64 * 1024
+    const val MAX_NOTE_MS = 15_000
     fun chunkCount(totalBytes: Int, chunkBytes: Int = CHUNK_BYTES) = (totalBytes + chunkBytes - 1) / chunkBytes
 
     /** Structural sanity of a META before anything is stored for it. */
     fun isSane(m: MediaMeta): Boolean =
         m.id.size == 16 && m.sha256.size == 32 && m.width in 1..4096 && m.height in 1..4096 &&
             m.durationMs in 0..MAX_VIDEO_MS && m.chunkBytes in 1..CHUNK_BYTES && m.totalBytes >= 1 &&
-            m.totalBytes <= (if (isVideo(m.mime)) MAX_VIDEO_BYTES else MAX_IMAGE_BYTES) &&
+            m.totalBytes <= (if (isVideo(m.mime)) MAX_VIDEO_BYTES else if (isAudio(m.mime)) MAX_NOTE_BYTES else MAX_IMAGE_BYTES) &&
             m.chunks == chunkCount(m.totalBytes, m.chunkBytes) && m.chunks <= MAX_CHUNKS &&
-            (m.thumb == null || m.thumb.size <= MAX_THUMB_BYTES) && (m.mime == MIME_IMAGE || m.mime == MIME_VIDEO) &&
+            (m.thumb == null || m.thumb.size <= MAX_THUMB_BYTES) && (m.mime == MIME_IMAGE || m.mime == MIME_VIDEO || m.mime == MIME_NOTE) &&
             (m.caption == null || m.caption.length <= 500)
 
     /** Expected size of slice [index] of a file of [totalBytes]. */

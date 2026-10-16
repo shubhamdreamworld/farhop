@@ -46,6 +46,8 @@ data class ContactEntity(
     val statusAt: Long = 0,
     /** "Delete conversation": the chat stays hidden until a message newer than this arrives. */
     @androidx.room.ColumnInfo(defaultValue = "NULL") val archivedAt: Long? = null,
+    /** Starred: voice notes from them auto-play (radio mode) and they are first in the SOS list. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val starred: Boolean = false,
 ) {
     val mutual: Boolean get() = consentMine && consentTheirs
 }
@@ -83,6 +85,10 @@ data class MessageEntity(
     val deliveredCount: Int = 0,
     /** Set for photo / video messages; the body is then a short label. */
     @androidx.room.ColumnInfo(defaultValue = "NULL") val mediaId: String? = null,
+    /** Outgoing: hops the bundle had travelled when the recipient acknowledged it (three-state receipts). */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val deliveredHops: Int? = null,
+    /** Set for channel broadcasts (ephemeral channels); contactId is then the sender. */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val channelId: String? = null,
 )
 
 object MediaState {
@@ -171,6 +177,8 @@ data class BundleEntity(
     val receivedAt: Long,
     /** How many peers we handed this to; most-forwarded bundles are evicted first. */
     val forwardCount: Int = 0,
+    /** Relay/delivery order: 0 SOS, 1 control, 2 text, 3 media (see [app.farhop.protocol.BundleKind.priority]). */
+    @androidx.room.ColumnInfo(defaultValue = "2") val priority: Int = 2,
 )
 
 /** Which peers already hold which bundle, so we never offer one twice. */
@@ -243,4 +251,55 @@ data class GroupDeliveryEntity(
     val messageId: String,
     val memberId: String,
     val delivered: Boolean = false,
+)
+
+/**
+ * An ephemeral channel: everyone who knows the name and passphrase can read
+ * it. The key is derived on both sides (see ChannelCodec); it is stored
+ * sealed at rest. [expiresAt] is the auto-destruction timer the creator chose.
+ */
+@Entity(tableName = "channels")
+data class ChannelEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val keyEnc: ByteArray,
+    val createdAt: Long,
+    val expiresAt: Long,
+    val hue: Float,
+    /** Last message time, for ordering. */
+    val lastActivityAt: Long,
+)
+
+/** The latest known position of a friend (or a pin they dropped), for the radar. */
+@Entity(tableName = "waypoints", primaryKeys = ["contactId", "slot"], indices = [Index("at")])
+data class WaypointEntity(
+    val contactId: String,
+    /** "live" for the rolling position, otherwise the pin's own id. */
+    val slot: String,
+    val lat: Double,
+    val lon: Double,
+    val accuracyM: Int?,
+    val label: String?,
+    val kind: Int,
+    val at: Long,
+    val groupId: String? = null,
+)
+
+/** A distress event we received (ours are in messages). Kept for the SOS screen's list. */
+@Entity(tableName = "sos_events", indices = [Index("at")])
+data class SosEventEntity(
+    @PrimaryKey val id: String,
+    /** Sender node id (hex); unknown strangers on the universal channel still have one. */
+    val senderId: String,
+    val senderName: String,
+    val lat: Double?,
+    val lon: Double?,
+    val accuracyM: Int?,
+    val battery: Int?,
+    val note: String?,
+    val at: Long,
+    /** 0 = private (from a friend), 1 = universal flood. */
+    val tier: Int,
+    val cancelled: Boolean = false,
+    val hops: Int = 0,
 )
