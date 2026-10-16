@@ -55,6 +55,23 @@ class PresenceAndBloomTest {
     }
 
     @Test
+    fun introTagsLetACardHolderCallSomeoneWhoDoesNotKnowThemYet() {
+        // A scanned B's card: A knows b.pub, B knows nothing of A. A announces by B's key; B recognises its own key.
+        val epoch = 777L
+        val announced = Presence.announceIntroTags(Presence.introKey(b.pub), epoch, nonceA).map { Presence.key(it) }.toSet()
+        for (e in listOf(epoch - 1, epoch, epoch + 1)) {
+            val accepted = Presence.acceptIntroTags(Presence.introKey(b.pub), e, nonceA).map { Presence.key(it) }
+            assertTrue("epoch $e", accepted.any { it in announced })
+        }
+        // C, who was not called, sees nothing for itself; and the tag changes with the nonce.
+        assertFalse(Presence.acceptIntroTags(Presence.introKey(c.pub), epoch, nonceA).map { Presence.key(it) }.any { it in announced })
+        assertFalse(Presence.acceptIntroTags(Presence.introKey(b.pub), epoch, Crypto.randomBytes(32)).map { Presence.key(it) }.any { it in announced })
+        // Intro and pair tags never collide for the same pair.
+        val pair = Presence.announceTags(Presence.pairKey(a.priv, b.pub)!!, epoch, 1, nonceA).map { Presence.key(it) }
+        assertFalse(pair.any { it in announced })
+    }
+
+    @Test
     fun paddingHidesContactCount() {
         val one = Presence.pad(listOf(Presence.tag(Presence.pairKey(a.priv, b.pub)!!, 1, 1, nonceA)))
         val none = Presence.pad(emptyList())

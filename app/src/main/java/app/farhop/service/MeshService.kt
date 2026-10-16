@@ -76,6 +76,14 @@ class MeshService : Service() {
                 MeshApp.container(this).let { if (it.vault.isUnlocked) it.walkie.toggle() }
                 return START_STICKY
             }
+            ACTION_ACCEPT -> {
+                // "Accept" on a friend-request notification: say yes without opening the app.
+                val id = intent.getStringExtra(MainActivity.EXTRA_CONTACT_ID)
+                val c = MeshApp.container(this)
+                if (id != null && c.vault.isUnlocked) scope.launch { c.engine.consent(id) }
+                NotificationManagerCompat.from(this).cancel((id ?: "").hashCode())
+                return START_STICKY
+            }
         }
         val container = MeshApp.container(this)
         if (!container.vault.isUnlocked) {
@@ -204,8 +212,8 @@ class MeshService : Service() {
             app.farhop.mesh.IncomingKind.GROUP_MESSAGE -> (if (private) getString(R.string.notification_new_message) else m.groupName ?: "Group") to (if (private) "Open Farhop to read it" else "${m.contactName}: new message")
             else -> (if (private) getString(R.string.notification_new_message) else m.contactName) to (if (private) "Open Farhop to read it" else "New encrypted message")
         }
-        val quiet = m.kind == app.farhop.mesh.IncomingKind.REQUEST || m.kind == app.farhop.mesh.IncomingKind.GROUP_INVITE
-        val n = NotificationCompat.Builder(this, MeshApp.CHANNEL_MESSAGES)
+        val quiet = m.kind == app.farhop.mesh.IncomingKind.GROUP_INVITE
+        val builder = NotificationCompat.Builder(this, MeshApp.CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(text)
@@ -214,7 +222,16 @@ class MeshService : Service() {
             .setSilent(quiet)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .build()
+        if (m.kind == app.farhop.mesh.IncomingKind.REQUEST) {
+            val accept = PendingIntent.getService(
+                this, m.contactId.hashCode(),
+                Intent(this, MeshService::class.java).setAction(ACTION_ACCEPT).putExtra(MainActivity.EXTRA_CONTACT_ID, m.contactId),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(0, "Accept", accept)
+            builder.addAction(0, "Open", open)
+        }
+        val n = builder.build()
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             NotificationManagerCompat.from(this).notify(m.contactId.hashCode(), n)
         }
@@ -225,6 +242,7 @@ class MeshService : Service() {
         const val ACTION_STOP = "app.farhop.STOP"
         const val ACTION_BOOST = "app.farhop.BOOST"
         const val ACTION_TALK_TOGGLE = "app.farhop.TALK_TOGGLE"
+        const val ACTION_ACCEPT = "app.farhop.ACCEPT"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java))

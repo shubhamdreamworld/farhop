@@ -59,6 +59,27 @@ object Presence {
         return out
     }
 
+    // ---- introductions: "I am looking for the person whose card I scanned" ----
+    //
+    // When A scanned B's code, A has B's keys but B has nothing of A's, so no
+    // pair tag can match. A therefore also announces an *intro tag* derived
+    // from B's public key alone. Anyone holding B's card could compute it, so
+    // it reveals nothing B did not already hand out; B answers with a clear
+    // Hello to that one link, and the normal authenticated handshake follows.
+
+    private val INTRO_CTX = "farhop/intro/v1".toByteArray()
+
+    fun introKey(theirDhPub: ByteArray): ByteArray = Crypto.hkdf(theirDhPub, ByteArray(0), "farhop/intro/v1")
+
+    fun introTag(introKey: ByteArray, epoch: Long, nonce: ByteArray): ByteArray =
+        Crypto.hmac(introKey, INTRO_CTX + epoch.toBytesBE() + nonce).copyOf(TAG_BYTES)
+
+    fun announceIntroTags(introKey: ByteArray, epoch: Long, myNonce: ByteArray): List<ByteArray> =
+        listOf(introTag(introKey, epoch, myNonce), introTag(introKey, epoch - 1, myNonce))
+
+    fun acceptIntroTags(introKey: ByteArray, epoch: Long, theirNonce: ByteArray): List<ByteArray> =
+        listOf(introTag(introKey, epoch - 1, theirNonce), introTag(introKey, epoch, theirNonce), introTag(introKey, epoch + 1, theirNonce))
+
     /** Key for the encrypted identity Hello between two matched contacts. */
     fun helloKey(pairKey: ByteArray, nonceA: ByteArray, nonceB: ByteArray): ByteArray {
         val salt = if (Crypto.lexLess(nonceA, nonceB)) nonceA + nonceB else nonceB + nonceA

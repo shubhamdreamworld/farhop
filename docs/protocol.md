@@ -51,9 +51,24 @@ a stranger sees neither who we know nor how many. The receiver computes
 | no match, both `relay` | `RELAY_HELLO{session[8]}` → anonymous link, bundles only |
 | otherwise | disconnect |
 
-A peer that matched us (it holds our key, we don't hold theirs — e.g. it scanned
-our code) sends `helloEnc` we cannot open; we answer with RELAY_HELLO unless we
-are discoverable, in which case we introduce ourselves in clear.
+Tags are announced only for contacts the user has *chosen* (consentMine), so a
+mere request cannot be used to follow a phone around. Three cases make the
+handshake work even when only one side has chosen the other:
+
+* **They matched us, we did not match them** (we hold their keys but have not
+  consented): their `helloEnc` is opened by trying every unblocked contact's
+  `K_pair` (one AEAD open each); on success we answer with our own `helloEnc`.
+* **Intro tags** — A scanned B's card, so B holds nothing of A's. For every
+  contact still waiting for an answer A also announces
+  `introTag(e) = HMAC(HKDF(B.dhPub, "", "farhop/intro/v1"), "farhop/intro/v1" ‖ e ‖ nonce)[0..8]`.
+  Anyone holding B's card could compute it, so it reveals nothing B did not
+  hand out; B recognises its own key and answers that one link with a clear
+  `hello` even when hidden.
+* **Hidden phones still answer people who know them**: a clear `hello` from an
+  existing contact (or from someone who called us by our card) is accepted
+  without *Be discoverable*; only true strangers are turned away.
+
+A link that neither identified nor became a relay link within 6 s is dropped.
 
 ## Link authentication
 

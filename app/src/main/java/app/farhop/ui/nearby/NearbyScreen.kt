@@ -220,15 +220,21 @@ fun NearbyScreen(
                             detail = buildString {
                                 when {
                                     c?.mutual == true -> append("Friend · linked")
-                                    c?.consentTheirs == true -> append("Wants to be friends · tap to accept")
+                                    c?.consentTheirs == true -> append("Wants to be friends")
                                     c?.consentMine == true -> append("Request sent · linked")
-                                    else -> append("Linked · not friends yet · tap to add")
+                                    else -> append("Linked · not friends yet")
                                 }
                                 if (!c?.status.isNullOrBlank()) append(" · ${c?.status}")
                                 if (link.bundlesSent + link.bundlesReceived > 0) append(" · ↑${link.bundlesSent} ↓${link.bundlesReceived}")
                             },
                             onClick = { link.nodeId?.let { if (c?.mutual == true) onOpenChat(it) else onOpenContact(it) } },
                             onLong = { link.nodeId?.let(onOpenContact) },
+                            action = when {
+                                c == null || c.mutual || c.blocked -> null
+                                c.consentTheirs -> "Accept" to { scope.launch { container.messages.befriend(c.nodeId) } }
+                                c.consentMine -> null
+                                else -> "Add friend" to { scope.launch { container.messages.befriend(c.nodeId) } }
+                            },
                         )
                     }
                 }
@@ -483,6 +489,8 @@ private fun PeerRow(
     detail: String,
     onClick: () -> Unit,
     onLong: () -> Unit,
+    /** An inline one-tap action, e.g. "Add friend" / "Accept". */
+    action: Pair<String, () -> Unit>? = null,
 ) {
     val m = MaterialTheme.farhop
     Row(
@@ -501,6 +509,20 @@ private fun PeerRow(
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = if (live) m.signal else m.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (action != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(m.signal)
+                    .clickable(onClick = action.second)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(action.first, style = MaterialTheme.typography.labelLarge, color = m.onSignal, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

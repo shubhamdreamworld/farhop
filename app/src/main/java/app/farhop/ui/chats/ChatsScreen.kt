@@ -163,7 +163,11 @@ fun ChatsScreen(
             if (requests.isNotEmpty()) {
                 item(key = "req-label") { SectionLabel("Requests") }
                 items(requests, key = { "req-" + it.id }) { c ->
-                    ConversationRow(c, live = c.id in liveIds, onClick = { if (c.isGroup) onOpenGroup(c.id) else onOpenChat(c.id) })
+                    ConversationRow(
+                        c, live = c.id in liveIds,
+                        onClick = { if (c.isGroup) onOpenGroup(c.id) else onOpenChat(c.id) },
+                        onAccept = if (c.isGroup) ({ scope.launch { container.messages.joinGroup(c.id) } }) else ({ scope.launch { container.messages.befriend(c.id) } }),
+                    )
                 }
                 item(key = "req-gap") { Spacer(Modifier.height(8.dp)) }
             }
@@ -198,7 +202,7 @@ fun ChatsScreen(
 }
 
 @Composable
-private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit) {
+private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit, onAccept: (() -> Unit)? = null) {
     val m = MaterialTheme.farhop
     Row(
         Modifier
@@ -245,7 +249,7 @@ private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit)
                         c.preview != null -> c.preview
                         c.blocked -> "Blocked"
                         c.pendingMine && c.isGroup -> "You've been invited — open to accept"
-                        c.pendingMine -> "Wants to be friends — open to accept"
+                        c.pendingMine -> "Wants to be friends"
                         c.pendingTheirs -> "Friend request sent"
                         !c.status.isNullOrBlank() -> c.status
                         else -> "Say hello"
@@ -263,6 +267,21 @@ private fun ConversationRow(c: Conversation, live: Boolean, onClick: () -> Unit)
                         Text(c.unread.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = m.onSignal, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+        if (onAccept != null) {
+            // One tap says yes; the row itself still opens the chat for a look first.
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(m.signal)
+                    .clickable(onClick = onAccept)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Accept", style = MaterialTheme.typography.labelLarge, color = m.onSignal, fontWeight = FontWeight.SemiBold)
             }
         }
     }

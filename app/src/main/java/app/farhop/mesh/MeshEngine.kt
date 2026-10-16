@@ -154,6 +154,8 @@ class MeshEngine(
         var pairKey: ByteArray? = null
         var helloSent = false
         var relayHelloSent = false
+        /** The peer called us by our own card (they scanned it), so we answer even when hidden. */
+        var introduced = false
         var hello: HelloBody? = null
         var theirHelloBytes: ByteArray? = null
         var authenticated = false
@@ -177,7 +179,7 @@ class MeshEngine(
             myNonce = Crypto.randomBytes(32)
             myEph = Crypto.generateDh()
             myHelloBytes = null
-            theirProbe = null; matched = null; pairKey = null
+            theirProbe = null; matched = null; pairKey = null; introduced = false
             helloSent = false; relayHelloSent = false; hello = null; theirHelloBytes = null
         }
 
@@ -379,6 +381,8 @@ class MeshEngine(
         for (c in announced) {
             val k = Presence.pairKey(me.dhPriv, c.dhPub) ?: continue
             tags += Presence.announceTags(k, epoch, Presence.role(me.signPub, c.signPub), link.myNonce)
+            // Still waiting for their answer: they may not hold my keys yet, so also call them by their own card.
+            if (!c.consentTheirs) tags += Presence.announceIntroTags(Presence.introKey(c.dhPub), epoch, link.myNonce)
         }
         val probe = Probe(
             epoch = epoch,
@@ -454,6 +458,9 @@ class MeshEngine(
             if (Presence.acceptTags(k, epoch, theirRole, probe.nonce).any { Presence.key(it) in theirs }) { match = c; pairKey = k; break }
         }
 
+        // Someone holding my card (they scanned it) is calling me by it.
+        val introduced = match == null && Presence.acceptIntroTags(Presence.introKey(me.dhPub), epoch, probe.nonce).any { Presence.key(it) in theirs }
+
         when {
             match != null && pairKey != null -> {
                 link.matched = match
@@ -461,9 +468,45 @@ class MeshEngine(
                 sendSealedHello(me, link, match, pairKey, settings)
             }
             settings.discoverable && probe.open -> sendClearHello(me, link, settings)
-            settings.relayEnabled && probe.relay -> sendRelayHello(link)
-            else -> transport.disconnect(link.endpointId)
+            introduced -> { link.introduced = true; sendClearHello(me, link, settings) }
+            else -> {
+                // Not a stranger we want to meet — but the peer may still recognise *us* and send a
+                // Hello we can open. Keep the link briefly; relay in the meantime if both allow it.
+                if (settings.relayEnabled && probe.relay) sendRelayHello(link)
+                graceDisconnect(link)
+            }
         }
+    }
+
+    /** Drops a link that has neither identified nor become a relay link within the grace period. */
+    private fun graceDisconnect(link: Link) {
+        scope.launch {
+            delay(HANDSHAKE_GRACE_MS)
+            post {
+                val still = linksMutex.withLock { linkMap[link.endpointId] === link }
+                if (still && !link.ready && link.hello == null) transport.disconnect(link.endpointId)
+            }
+        }
+    }
+
+    /**
+     * Opens a sealed Hello. Normally the probe already told us who this is;
+     * if not (we had not announced for them, but they had for us), every
+     * unblocked contact's pair key is tried — one AEAD open each, cheap.
+     */
+    private suspend fun openSealedHello(me: LocalIdentity, link: Link, enc: ByteArray, theirNonce: ByteArray): ByteArray? {
+        fun tryWith(c: ContactEntity, pairKey: ByteArray): ByteArray? {
+            val key = Presence.helloKey(pairKey, link.myNonce, theirNonce)
+            val nonce = Crypto.counterNonce(LinkAuth.helloStream(c.signPub, me.signPub), 0)
+            return Crypto.open(key, nonce, theirNonce + link.myNonce, enc)
+        }
+        link.matched?.let { c -> link.pairKey?.let { k -> tryWith(c, k)?.let { return it } } }
+        for (c in db.contacts().allUnblocked()) {
+            if (c === link.matched) continue
+            val k = Presence.pairKey(me.dhPriv, c.dhPub) ?: continue
+            tryWith(c, k)?.let { link.matched = c; link.pairKey = k; return it }
+        }
+        return null
     }
 
     private fun helloBody(me: LocalIdentity, link: Link, settings: MeshSettings, withStatus: Boolean) = HelloBody(
@@ -509,17 +552,14 @@ class MeshEngine(
         val theirNonce = link.theirProbe?.nonce ?: return
         val settings = settingsRepo.current()
         val bodyBytes: ByteArray = when {
-            frame.helloEnc != null -> {
-                val contact = link.matched ?: return
-                val pairKey = link.pairKey ?: return
-                val key = Presence.helloKey(pairKey, link.myNonce, theirNonce)
-                val nonce = Crypto.counterNonce(LinkAuth.helloStream(contact.signPub, me.signPub), 0)
-                Crypto.open(key, nonce, theirNonce + link.myNonce, frame.helloEnc) ?: run {
-                    MeshLog.w("sealed hello failed to open"); transport.disconnect(link.endpointId); return
-                }
+            frame.helloEnc != null -> openSealedHello(me, link, frame.helloEnc, theirNonce) ?: run {
+                MeshLog.w("sealed hello from nobody we know"); if (!link.ready) graceDisconnect(link); return
             }
             frame.hello != null -> {
-                if (!settings.discoverable) {
+                // Hidden phones still answer people who already know them: a contact, or someone
+                // who scanned our card. Only true strangers are turned away.
+                val known = link.introduced || db.contacts().get(NodeId.of(frame.hello.signPub).toHex())?.let { !it.blocked } == true
+                if (!settings.discoverable && !known) {
                     if (settings.relayEnabled && link.theirProbe?.relay == true) sendRelayHello(link) else transport.disconnect(link.endpointId)
                     return
                 }
@@ -545,7 +585,10 @@ class MeshEngine(
         link.theirHelloBytes = bodyBytes
         link.nodeId = nodeId
         if (!link.helloSent) {
-            if (settings.discoverable) sendClearHello(me, link, settings) else { sendRelayHello(link); link.hello = null; link.theirHelloBytes = null; link.nodeId = null; return }
+            val matched = link.matched
+            val pairKey = link.pairKey
+            if (matched != null && pairKey != null) sendSealedHello(me, link, matched, pairKey, settings) // they know us: answer in kind, hidden or not
+            else sendClearHello(me, link, settings) // reached here only when discoverable or they already know us
         }
         val mine = link.myHelloBytes ?: return
         send(link, Frame(t = FrameType.AUTH, auth = Auth(LinkAuth.sign(me, link.myNonce, mine, theirNonce, body.signPub))))
@@ -589,10 +632,9 @@ class MeshEngine(
             if (!link.relayHelloSent) sendRelayHello(link)
             return
         }
+        // Bundles may flow anonymously from now on; an identified handshake already under way
+        // (their Hello arrived, our AUTH is out) keeps going and upgrades the link when it completes.
         link.anonymous = true
-        link.hello = null
-        link.theirHelloBytes = null
-        link.nodeId = null
         sendRelayHello(link)
         linksMutex.withLock { publishLinks() }
         MeshLog.d("link ${MeshLog.short(link.endpointId)} is relay-only")
@@ -1461,6 +1503,8 @@ class MeshEngine(
         private const val UNTRUSTED_SOURCE_BUNDLES = 20
         private const val CONTROL_COPIES = 2
         private const val REPROBE_REPLY_GAP_MS = 3_000L
+        /** How long an unidentified, non-relay link may wait for the peer to recognise us. */
+        private const val HANDSHAKE_GRACE_MS = 6_000L
         private const val STATUS_TTL_MS = 24L * 60 * 60 * 1000
         private const val MAINTENANCE_INTERVAL_MS = 60_000L
         private const val POWER_TICK_MS = 5_000L
