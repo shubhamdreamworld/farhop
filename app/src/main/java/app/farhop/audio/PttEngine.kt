@@ -317,6 +317,9 @@ class PttEngine(
 
     private fun idle() = State(replayMs = replay.durationMs)
 
+    /** Forget the last burst once it has been consumed (sent as a note or as text). */
+    fun clearLastBurst() { _lastBurst.value = null }
+
     fun stopTalking() {
         talking.set(false)
     }
@@ -470,6 +473,40 @@ class PttEngine(
             // Back to "armed" when VOX capture is still running, else idle.
             _state.value = if (talking.get()) _state.value.copy(mode = Mode.VOX, level = 0f, replayMs = replay.durationMs) else idle()
         }
+    }
+
+    // ---- voice notes --------------------------------------------------------
+
+    /** Records a memo for [contactId] (no live link needed); stop with [stopTalking], then read [lastBurst]. */
+    fun startNote(contactId: String) = capture(emptyList(), contactId = contactId, groupId = null, autoSendAsText = false, vox = null)
+
+    /** Plays a received voice note out loud; a new reception or talking interrupts it. */
+    fun playNote(bytes: ByteArray): Boolean {
+        if (_state.value.mode != Mode.IDLE) return false
+        val d = VoiceNote.decode(bytes) ?: return false
+        replayCancel = false
+        _state.value = State(mode = Mode.REPLAY, replayMs = d.durationMs)
+        scope.launch(Dispatchers.IO) {
+            requestFocus()
+            val t = newTrack(d.sampleRate)
+            if (t == null) { abandonFocus(); _state.value = idle(); return@launch }
+            val frameBytes = d.sampleRate * FRAME_MS / 1000 * 2
+            try {
+                var off = 0
+                while (off < d.pcm.size && !replayCancel && isActive) {
+                    val n = minOf(frameBytes, d.pcm.size - off)
+                    t.write(d.pcm, off, n)
+                    off += n
+                    _state.value = _state.value.copy(level = rms(d.pcm.copyOfRange(off - n, off), n), capturedMs = (off / 2L * 1000L / d.sampleRate).toInt())
+                }
+                if (!replayCancel) runCatching { t.stop() }
+            } finally {
+                runCatching { t.release() }
+                abandonFocus()
+                if (_state.value.mode == Mode.REPLAY) _state.value = idle()
+            }
+        }
+        return true
     }
 
     // ---- replay -------------------------------------------------------------

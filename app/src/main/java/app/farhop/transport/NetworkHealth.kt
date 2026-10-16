@@ -28,6 +28,8 @@ object NetworkHealth {
         data object AllowBackground : Fix
         /** Restart advertising and discovery now instead of waiting for the backoff. */
         data object RetryNow : Fix
+        /** The maker's own battery-saver page (Samsung, Xiaomi, Huawei, Oppo, Vivo, OnePlus) that kills background apps. */
+        data class OpenOemBattery(val maker: String, val components: List<Pair<String, String>>) : Fix
     }
 
     data class Problem(
@@ -69,6 +71,8 @@ object NetworkHealth {
         val lastFailure: String? = null,
         /** Links keep failing even though phones are found. */
         val linksFlapping: Boolean = false,
+        /** Build.MANUFACTURER, lower-cased. */
+        val manufacturer: String = "",
     ) {
         val locationRequired: Boolean get() = sdk <= 30
     }
@@ -157,6 +161,16 @@ object NetworkHealth {
             )
         }
         if (s.wantsBackground && !s.batteryExempt) {
+            oemKiller(s.manufacturer)?.let { (maker, comps) ->
+                add(
+                    Problem(
+                        "oem-battery", Severity.INFO,
+                        "$maker may stop Farhop in the background",
+                        "This maker's own battery saver closes apps that Android would leave running, so friends may not reach you. Open its page and set Farhop to \"no restrictions\" / \"unrestricted\".",
+                        Fix.OpenOemBattery(maker, comps),
+                    ),
+                )
+            }
             add(
                 Problem(
                     "battery", Severity.INFO,
@@ -166,6 +180,17 @@ object NetworkHealth {
                 ),
             )
         }
+    }
+
+    /** Known OEM background killers and the settings page that controls them. */
+    fun oemKiller(manufacturer: String): Pair<String, List<Pair<String, String>>>? = when {
+        manufacturer.contains("samsung") -> "Samsung" to listOf("com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity", "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity")
+        manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco") -> "Xiaomi" to listOf("com.miui.powerkeeper" to "com.miui.powerkeeper.ui.HiddenAppsConfigActivity", "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity")
+        manufacturer.contains("huawei") || manufacturer.contains("honor") -> "Huawei" to listOf("com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity", "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity")
+        manufacturer.contains("oppo") || manufacturer.contains("realme") -> "Oppo" to listOf("com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity", "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity")
+        manufacturer.contains("vivo") -> "Vivo" to listOf("com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity", "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")
+        manufacturer.contains("oneplus") -> "OnePlus" to listOf("com.oneplus.security" to "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity")
+        else -> null
     }
 
     /**

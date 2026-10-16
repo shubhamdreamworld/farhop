@@ -18,7 +18,7 @@ import java.nio.ByteBuffer
  * the burst. The synchronous MediaCodec API is used because the PTT loops
  * already run on their own threads.
  */
-class OpusCodec : AudioCodec {
+class OpusCodec(private val bitRate: Int = BIT_RATE) : AudioCodec {
     override val id: Int = VoiceCodec.OPUS_16K
 
     @Volatile private var decoderRate = DECODER_RATE_DEFAULT
@@ -40,7 +40,7 @@ class OpusCodec : AudioCodec {
         if (encoderBroken) return false
         return try {
             val fmt = MediaFormat.createAudioFormat(MIME, OpusHeader.SAMPLE_RATE, OpusHeader.CHANNELS).apply {
-                setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, PttEngine.FRAME_BYTES * 2)
             }
             encoder = MediaCodec.createEncoderByType(MIME).apply {
@@ -217,7 +217,9 @@ class OpusCodec : AudioCodec {
 
     companion object {
         const val MIME = MediaFormat.MIMETYPE_AUDIO_OPUS
-        private const val BIT_RATE = 24_000
+        const val BIT_RATE = 24_000
+        /** Voice notes through the mesh: SILK-ish narrowband, ~1 KB per second. */
+        const val NOTE_BIT_RATE = 8_000
         private const val DECODER_RATE_DEFAULT = 48_000
         private const val INPUT_TIMEOUT_US = 20_000L
         private const val OUTPUT_TIMEOUT_US = 10_000L

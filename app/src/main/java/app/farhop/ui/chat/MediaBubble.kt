@@ -44,6 +44,21 @@ fun MediaBubble(media: MediaUi, linked: Boolean, width: androidx.compose.ui.unit
     val thumb = remember(media.thumb) { media.thumb?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
     val ratio = if (media.width > 0 && media.height > 0) (media.width.toFloat() / media.height).coerceIn(0.5f, 2f) else 1f
     val video = Media.isVideo(media.mime)
+    if (Media.isAudio(media.mime)) {
+        // A voice note: play button, duration, arrival progress.
+        Row(Modifier.width(width).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(if (media.complete) m.signal else m.surface3), contentAlignment = Alignment.Center) {
+                if (media.complete) Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = m.onSignal, modifier = Modifier.size(26.dp))
+                else CircularProgressIndicator(progress = { if (media.chunks > 0) media.received.toFloat() / media.chunks else 0f }, color = m.signal, trackColor = m.line, modifier = Modifier.size(28.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("Voice note", style = MaterialTheme.typography.titleSmall)
+                Text(if (media.complete) "${(media.durationMs + 500) / 1000} s · tap to play" else "Arriving ${media.received}/${media.chunks}", style = MaterialTheme.typography.labelSmall, color = m.textMuted)
+            }
+        }
+        return
+    }
     Column {
         Box(
             Modifier

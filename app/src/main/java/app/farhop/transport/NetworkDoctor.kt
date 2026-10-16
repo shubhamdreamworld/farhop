@@ -279,6 +279,7 @@ class NetworkDoctor(
             attempts = planner.attempts,
             lastFailure = lastFailure,
             linksFlapping = flaps.flapping(now()),
+            manufacturer = Build.MANUFACTURER.lowercase(),
         )
     }
 

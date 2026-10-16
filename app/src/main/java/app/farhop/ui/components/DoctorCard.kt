@@ -161,7 +161,7 @@ private fun iconFor(fix: Fix): ImageVector = when (fix) {
     Fix.TurnOnWifi -> Icons.Rounded.Wifi
     Fix.TurnOnLocation -> Icons.Rounded.LocationOff
     is Fix.GrantPermissions -> Icons.Rounded.Lock
-    Fix.AllowBackground -> Icons.Rounded.BatteryAlert
+    Fix.AllowBackground, is Fix.OpenOemBattery -> Icons.Rounded.BatteryAlert
     Fix.Automatic, Fix.RetryNow -> Icons.Rounded.Healing
 }
 
@@ -171,6 +171,7 @@ private fun buttonLabel(fix: Fix): String? = when (fix) {
     Fix.TurnOnLocation -> "Turn on"
     is Fix.GrantPermissions -> "Allow"
     Fix.AllowBackground -> "Allow"
+    is Fix.OpenOemBattery -> "Open"
     Fix.RetryNow -> "Retry now"
     Fix.Automatic -> null
 }
@@ -188,6 +189,9 @@ private fun runFix(context: Context, fix: Fix) {
             Intent(Settings.ACTION_WIFI_SETTINGS),
         )
         Fix.TurnOnLocation -> listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        is Fix.OpenOemBattery -> fix.components.map { (pkg, cls) -> Intent().setClassName(pkg, cls) } + listOf(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:" + context.packageName)),
+        )
         Fix.AllowBackground -> listOf(
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:" + context.packageName)),
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),

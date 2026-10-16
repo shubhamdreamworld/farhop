@@ -1296,6 +1296,7 @@ class MeshEngine(
         db.media().setState(mediaId, MediaState.COMPLETE)
         db.media().refreshReceived(mediaId)
         sendAckFor(me, from.target(), media.messageId.hexToBytes())
+        _mediaArrived.tryEmit(MediaArrived(mediaId, from.nodeId, media.mime, from.starred))
     }
 
     private suspend fun discardMedia(media: MediaEntity) {
@@ -1423,6 +1424,11 @@ class MeshEngine(
     }
 
     // ---- SOS ----------------------------------------------------------------
+
+    /** A photo, clip or voice note finished arriving (radio mode plays starred friends' notes out loud). */
+    class MediaArrived(val mediaId: String, val contactId: String, val mime: String, val starred: Boolean)
+    private val _mediaArrived = MutableSharedFlow<MediaArrived>(extraBufferCapacity = 16)
+    val mediaArrived: SharedFlow<MediaArrived> = _mediaArrived
 
     /** Distress received, for the service to sound the alarm and for the SOS screen. */
     private val _sos = MutableSharedFlow<SosEventEntity>(extraBufferCapacity = 16)

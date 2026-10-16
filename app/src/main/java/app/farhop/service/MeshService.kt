@@ -108,6 +108,17 @@ class MeshService : Service() {
         scope.launch { container.engine.incoming.collect { notifyIncoming(it) } }
         container.sos.start()
         scope.launch {
+            // Radio mode: a voice note from a starred friend plays out loud as soon as it is whole.
+            container.engine.mediaArrived.collect { a ->
+                if (a.starred && app.farhop.protocol.Media.isAudio(a.mime) && container.settings.current().autoPlayNotes) {
+                    val bytes = container.engine.files.read(a.mediaId) ?: return@collect
+                    runCatching { app.farhop.audio.Tones.chime(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build()) }
+                    kotlinx.coroutines.delay(400)
+                    container.ptt.playNote(bytes)
+                }
+            }
+        }
+        scope.launch {
             // Radar: a sealed "where I am" to every friend every few minutes while sharing is on.
             while (true) {
                 val s = container.settings.current()

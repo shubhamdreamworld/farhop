@@ -240,6 +240,14 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                     ToggleRow("Private notifications", "Show \"New message\" without the sender's name.", s.privateNotifications) { vm.setPrivateNotifications(it) }
                     Hairline()
                     ToggleRow("Block screenshots", "Marks Farhop's screens as secure. Not a guarantee against a compromised phone.", s.blockScreenshots) { vm.setBlockScreenshots(it) }
+                    Hairline()
+                    ToggleRow("Night mode", "True-black screens with red light: keeps night vision and saves OLED battery. Also on the Field tab.", s.nightMode) { vm.setNightMode(it) }
+                    Hairline()
+                    ToggleRow("Share my position with friends", "A sealed ping every few minutes for the radar. Friends only, never strangers, never a server.", s.shareLocation) { vm.setShareLocation(it) }
+                    Hairline()
+                    ToggleRow("Auto-play voice notes from starred friends", "Radio mode: a note from a starred friend plays out loud the moment it arrives.", s.autoPlayNotes) { vm.setAutoPlayNotes(it) }
+                    Hairline()
+                    ToggleRow("Listen for SOS beacons", "Hear distress calls from any Farhop phone nearby and pass them on. Costs almost nothing.", s.sosListen) { vm.setSosListen(it) }
                 }
             }
 

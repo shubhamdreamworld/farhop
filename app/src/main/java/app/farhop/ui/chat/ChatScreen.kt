@@ -87,6 +87,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 @Composable
 fun ChatScreen(
@@ -288,7 +290,11 @@ fun ChatScreen(
                     protection = protection,
                     media = msg.mediaId?.let { media[it] },
                     linked = link != null,
-                    onOpenMedia = { mu -> if (mu.complete) viewing = mu },
+                    onOpenMedia = { mu ->
+                        if (!mu.complete) return@Bubble
+                        if (app.farhop.protocol.Media.isAudio(mu.mime)) scope.launch { container.messages.loadMedia(mu.id)?.let { container.ptt.playNote(it) } }
+                        else viewing = mu
+                    },
                     onDelete = { everyone -> scope.launch { container.messages.deleteMessage(msg.id, everyone) } },
                 )
             }
@@ -309,6 +315,38 @@ fun ChatScreen(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 val canAttach = contact?.blocked != true && contact?.mutual == true && !preparing
+                val pttState by container.ptt.state.collectAsStateWithLifecycle()
+                val recording = pttState.mode == app.farhop.audio.PttEngine.Mode.RECORDING
+                // Voice note: tap to record (up to 15 s), tap again to send through the mesh.
+                IconButton(
+                    onClick = {
+                        if (recording) { container.ptt.stopTalking(); return@IconButton }
+                        if (!app.farhop.ui.Permissions.micGranted(context)) { notice = "Allow the microphone to record a voice note."; return@IconButton }
+                        if (container.ptt.state.value.mode != app.farhop.audio.PttEngine.Mode.IDLE) return@IconButton
+                        container.ptt.startNote(contactId)
+                    },
+                    enabled = canAttach, modifier = Modifier.size(46.dp),
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = if (recording) "Stop and send" else "Record a voice note", tint = if (recording) m.danger else if (canAttach) m.signal else m.textFaint, modifier = Modifier.size(26.dp))
+                }
+                LaunchedEffect(recording) {
+                    if (recording) {
+                        kotlinx.coroutines.delay(app.farhop.protocol.Media.MAX_NOTE_MS.toLong())
+                        if (container.ptt.state.value.mode == app.farhop.audio.PttEngine.Mode.RECORDING) container.ptt.stopTalking()
+                    }
+                }
+                val burst by container.ptt.lastBurst.collectAsStateWithLifecycle()
+                LaunchedEffect(burst) {
+                    val b = burst ?: return@LaunchedEffect
+                    if (b.contactId != contactId || b.groupId != null || b.durationMs < 300) return@LaunchedEffect
+                    preparing = true
+                    val bytes = withContext(Dispatchers.Default) { app.farhop.audio.VoiceNote.encode(b.pcm) }
+                    if (bytes == null) notice = "This phone cannot encode voice notes."
+                    else if (bytes.size > app.farhop.protocol.Media.MAX_NOTE_BYTES) notice = "That note is too long."
+                    else if (container.messages.sendMedia(contactId, app.farhop.media.PreparedMedia(bytes, app.farhop.protocol.Media.MIME_NOTE, 1, 1, b.durationMs, ByteArray(0), direct = false)) == null) notice = "Could not send the note."
+                    container.ptt.clearLastBurst()
+                    preparing = false
+                }
                 IconButton(onClick = { showAttach = true }, enabled = canAttach, modifier = Modifier.size(46.dp)) {
                     Icon(Icons.Rounded.AddCircle, contentDescription = "Send a photo or clip", tint = if (canAttach) m.signal else m.textFaint, modifier = Modifier.size(28.dp))
                 }

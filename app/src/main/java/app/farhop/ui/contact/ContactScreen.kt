@@ -128,6 +128,14 @@ fun ContactScreen(
                     if (c.verified) Pill("Verified in person", m.verified, icon = Icons.Rounded.Verified) else Pill("Not verified", m.queued)
                     if (live) Pill("Linked now", m.signal)
                 }
+                if (c.mutual) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (c.starred) "★ Starred · voice notes play out loud on arrival" else "☆ Star this friend · voice notes play out loud, first in SOS",
+                        style = MaterialTheme.typography.labelLarge, color = if (c.starred) m.queued else m.textMuted,
+                        modifier = Modifier.clickable { scope.launch { container.messages.setStarred(contactId, !c.starred) } }.padding(vertical = 4.dp),
+                    )
+                }
                 if (!c.mutual && !c.blocked) {
                     Spacer(Modifier.height(14.dp))
                     app.farhop.ui.onboarding.PrimaryButton(
