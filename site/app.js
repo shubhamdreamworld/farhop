@@ -72,7 +72,8 @@
   });
 
   /* ---------- reveal on scroll ---------- */
-  var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }); }, { threshold: 0.12 });
+  // Any visible sliver reveals a section: a tall section on a phone never reaches a percentage threshold.
+  var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }); }, { threshold: 0, rootMargin: "0px 0px -8% 0px" });
   document.querySelectorAll(".section, .strip").forEach(function (s) { io.observe(s); });
 
   /* ---------- mesh simulation ---------- */
