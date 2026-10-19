@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.AppContainer, onOpenHelp: () -> Unit) {
+fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.AppContainer, onOpenHelp: () -> Unit, onOpenSideload: () -> Unit = {}, onOpenTripPack: () -> Unit = {}) {
     val m = MaterialTheme.farhop
     val s = state.settings
     var showCode by remember { mutableStateOf(false) }
@@ -132,6 +132,10 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                     LinkRow("Add a friend", "Show or scan a code once, in person.") { showAddFriend = true }
                     Hairline()
                     LinkRow("Share the Farhop app", "Send the app itself over Bluetooth or Quick Share — no internet needed.") { app.farhop.util.ShareApp.share(context) }
+                    Hairline()
+                    LinkRow("Give Farhop to a phone nearby", "Open a hotspot from this phone; the other phone downloads the app from it. No internet, no app store.") { onOpenSideload() }
+                    Hairline()
+                    LinkRow("Trip pack (one QR for the whole team)", "Channels, groups, who to star and field settings in one code to scan at the trailhead.") { onOpenTripPack() }
                     Hairline()
                     LinkRow("How to use Farhop", "Seven short steps and what to do if something doesn't work.", onClick = onOpenHelp)
                 }
@@ -248,6 +252,10 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                     ToggleRow("Auto-play voice notes from starred friends", "Radio mode: a note from a starred friend plays out loud the moment it arrives.", s.autoPlayNotes) { vm.setAutoPlayNotes(it) }
                     Hairline()
                     ToggleRow("Listen for SOS beacons", "Hear distress calls from any Farhop phone nearby and pass them on. Costs almost nothing.", s.sosListen) { vm.setSosListen(it) }
+                    if (app.farhop.transport.WifiAwareTransport.supported(context)) {
+                        Hairline()
+                        ToggleRow("Fast Wi-Fi links (beta)", "Also use Wi-Fi Aware: direct Wi-Fi-speed links with no prompts and no hotspot, on phones that support it. Costs some battery.", s.fastWifi) { vm.setFastWifi(it) }
+                    }
                 }
             }
 

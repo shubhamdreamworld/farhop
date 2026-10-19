@@ -14,7 +14,11 @@ import app.farhop.mesh.MeshEngine
 import app.farhop.security.KeystoreWrap
 import app.farhop.sos.SosController
 import app.farhop.security.Vault
+import app.farhop.sideload.SideloadServer
+import app.farhop.transport.MultiTransport
 import app.farhop.transport.NearbyTransport
+import app.farhop.transport.WifiAwareTransport
+import kotlinx.coroutines.launch
 import app.farhop.transport.NetworkDoctor
 import app.farhop.util.MeshLog
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +55,24 @@ class AppContainer(context: Context) {
     val identityStore by lazy { IdentityStore(app, vault) }
     val settings by lazy { SettingsRepository(app) }
     val db by lazy { MeshDatabase.build(app, vault.databaseKey()) }
-    val transport by lazy { NearbyTransport(app, scope) }
+    val nearby by lazy { NearbyTransport(app, scope) }
+    private val transportLazy = lazy {
+        MultiTransport(scope, nearby) { if (fastWifi && WifiAwareTransport.supported(app)) WifiAwareTransport(app, scope) else null }
+    }
+    /** Nearby Connections always; Wi-Fi Aware beside it when the setting is on and the phone can. */
+    val transport: MultiTransport by transportLazy
+    @Volatile private var fastWifi = false
+    /** Hands this phone's own APK to neighbours over a local hotspot. */
+    val sideload by lazy { SideloadServer(app, scope) }
+
+    init {
+        scope.launch {
+            settings.settings.collect { s ->
+                fastWifi = s.fastWifi
+                if (transportLazy.isInitialized()) transport.setSecondaryEnabled(s.fastWifi && WifiAwareTransport.supported(app))
+            }
+        }
+    }
     /** Watches radios, permissions and Nearby failures; restarts the radio by itself where it can. */
     val doctor by lazy { NetworkDoctor(app, scope, transport, wantsBackground = { settings.current().meshAutoStart }) }
     val mediaFiles by lazy { MediaFiles(app, vault) }

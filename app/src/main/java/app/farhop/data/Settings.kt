@@ -57,6 +57,8 @@ data class MeshSettings(
     val autoPlayNotes: Boolean = true,
     /** Listen for universal (unpaired) SOS beacons and relay them. */
     val sosListen: Boolean = true,
+    /** Wi-Fi Aware data paths next to Nearby: faster links, no prompts, on phones that support it. */
+    val fastWifi: Boolean = false,
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -82,6 +84,7 @@ class SettingsRepository(private val context: Context) {
         val shareLoc = booleanPreferencesKey("share_location")
         val autoPlay = booleanPreferencesKey("auto_play_notes")
         val sosListen = booleanPreferencesKey("sos_listen")
+        val fastWifi = booleanPreferencesKey("fast_wifi")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -105,6 +108,7 @@ class SettingsRepository(private val context: Context) {
             shareLocation = p[K.shareLoc] ?: d.shareLocation,
             autoPlayNotes = p[K.autoPlay] ?: d.autoPlayNotes,
             sosListen = p[K.sosListen] ?: d.sosListen,
+            fastWifi = p[K.fastWifi] ?: d.fastWifi,
         )
     }
 
@@ -128,6 +132,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShareLocation(v: Boolean) = context.store.edit { it[K.shareLoc] = v }
     suspend fun setAutoPlayNotes(v: Boolean) = context.store.edit { it[K.autoPlay] = v }
     suspend fun setSosListen(v: Boolean) = context.store.edit { it[K.sosListen] = v }
+    suspend fun setFastWifi(v: Boolean) = context.store.edit { it[K.fastWifi] = v }
 
     companion object {
         const val MAX_STATUS_CHARS = 60

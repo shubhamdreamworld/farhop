@@ -88,6 +88,9 @@ sealed interface Route {
     @Serializable data object Sos : Route
     @Serializable data object Radar : Route
     @Serializable data class Channel(val channelId: String) : Route
+    @Serializable data object Sideload : Route
+    @Serializable data object TripPack : Route
+    @Serializable data object Map : Route
 }
 
 @Composable
@@ -215,12 +218,15 @@ fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: 
                 composable<Route.Walkie> { app.farhop.ui.walkie.WalkieScreen(container, state, onClose = { nav.popBackStack() }) }
                 composable<Route.Field> { app.farhop.ui.field.FieldScreen(container, state, vm, onOpenRadar = { nav.navigate(Route.Radar) { launchSingleTop = true } }, onOpenSos = { nav.navigate(Route.Sos) { launchSingleTop = true } }) }
                 composable<Route.Sos> { app.farhop.ui.sos.SosScreen(container, onBack = { nav.popBackStack() }, onOpenRadar = { nav.navigate(Route.Radar) { launchSingleTop = true } }) }
-                composable<Route.Radar> { app.farhop.ui.radar.RadarScreen(container, state, vm, onBack = { nav.popBackStack() }) }
+                composable<Route.Radar> { app.farhop.ui.radar.RadarScreen(container, state, vm, onBack = { nav.popBackStack() }, onOpenMap = { nav.navigate(Route.Map) { launchSingleTop = true } }) }
+                composable<Route.Map> { app.farhop.ui.map.MapScreen(container, onBack = { nav.popBackStack() }) }
                 composable<Route.Channel> { entry ->
                     val r = entry.toRoute<Route.Channel>()
                     app.farhop.ui.channel.ChannelScreen(container, state, r.channelId, onBack = { nav.popBackStack() })
                 }
-                composable<Route.Settings> { SettingsScreen(vm, state, container, onOpenHelp = { nav.navigate(Route.Help) }) }
+                composable<Route.Settings> { SettingsScreen(vm, state, container, onOpenHelp = { nav.navigate(Route.Help) }, onOpenSideload = { nav.navigate(Route.Sideload) }, onOpenTripPack = { nav.navigate(Route.TripPack) }) }
+                composable<Route.Sideload> { app.farhop.ui.sideload.SideloadScreen(container, onBack = { nav.popBackStack() }) }
+                composable<Route.TripPack> { app.farhop.ui.trip.TripPackScreen(container, state, onBack = { nav.popBackStack() }) }
                 composable<Route.Help> { app.farhop.ui.help.HelpScreen(onBack = { nav.popBackStack() }) }
                 composable<Route.Chat> { entry ->
                     val r = entry.toRoute<Route.Chat>()

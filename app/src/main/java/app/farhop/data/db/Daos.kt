@@ -437,6 +437,9 @@ interface GroupDao {
     @Query("SELECT * FROM groups WHERE id = :id")
     suspend fun get(id: String): GroupEntity?
 
+    @Query("SELECT * FROM groups ORDER BY lastActivityAt DESC")
+    suspend fun all(): List<GroupEntity>
+
     @Query("SELECT * FROM groups WHERE id = :id")
     fun observe(id: String): Flow<GroupEntity?>
 

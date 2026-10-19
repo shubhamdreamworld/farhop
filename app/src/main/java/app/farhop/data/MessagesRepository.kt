@@ -150,6 +150,12 @@ class MessagesRepository(
     suspend fun leaveChannel(id: String) = engine.leaveChannel(id)
     suspend fun sendToChannel(id: String, text: String): String? = engine.sendChannelText(id, text)
 
+    /** Applies a scanned trip pack and returns a plain-English summary of what was configured. */
+    suspend fun applyTripPack(p: app.farhop.protocol.TripPack): String = engine.applyTripPack(p)
+
+    /** My groups with their members, for building a trip pack. */
+    suspend fun groupsForPack(): List<app.farhop.protocol.TripPack.Group> = engine.groupsForPack()
+
     /** Clears the chat on this phone and hides it until something new arrives. */
     suspend fun deleteConversation(contactId: String) {
         engine.deleteConversationMedia(contactId)

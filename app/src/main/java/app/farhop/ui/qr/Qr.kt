@@ -26,6 +26,19 @@ object Qr {
     fun encodeCard(card: ContactCard): String =
         PREFIX + Base64.encodeToString(Wire.encodeContactCard(card), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
+    /** Trip packs travel as `farhop://trip?d=<base64url(deflate(CBOR TripPack))>`. */
+    fun encodeTrip(p: app.farhop.protocol.TripPack): String? {
+        val bytes = app.farhop.protocol.TripPack.encode(p)
+        if (bytes.size > app.farhop.protocol.TripPack.MAX_BYTES) return null
+        return app.farhop.protocol.TripPack.PREFIX + Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    fun decodeTrip(text: String): app.farhop.protocol.TripPack? {
+        if (!text.startsWith(app.farhop.protocol.TripPack.PREFIX)) return null
+        val bytes = try { Base64.decode(text.removePrefix(app.farhop.protocol.TripPack.PREFIX), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) } catch (_: IllegalArgumentException) { return null }
+        return app.farhop.protocol.TripPack.decode(bytes)
+    }
+
     fun decodeCard(text: String): ContactCard? {
         if (!text.startsWith(PREFIX)) return null
         val bytes = try {

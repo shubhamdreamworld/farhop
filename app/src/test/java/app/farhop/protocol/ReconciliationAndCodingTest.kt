@@ -17,7 +17,7 @@ class ReconciliationAndCodingTest {
 
     @Test
     fun sketchDecodesExactDifferencesUpToDozens() {
-        for (diff in listOf(0, 1, 2, 5, 13, 24, 32, 40)) {
+        for (diff in listOf(0, 1, 2, 5, 13, 24, 32, 40, 56)) {
             val common = ids(500)
             val mine = ids(diff / 2 + diff % 2)
             val theirs = ids(diff / 2)
@@ -34,7 +34,7 @@ class ReconciliationAndCodingTest {
     fun sketchRefusesWhatItCannotDecodeAndIsFixedSize() {
         val a = Sketch.of(ids(300))
         val b = Sketch.of(ids(300))
-        // 600 differing ids in 64 cells: not decodable, must say so rather than invent ids.
+        // 600 differing ids in 128 cells: not decodable, must say so rather than invent ids.
         assertNull(a.subtract(b).decode())
         assertEquals(Sketch.BYTES, a.toBytes().size)
         assertTrue(Sketch.BYTES < 4096)

@@ -13,8 +13,8 @@ answer "might you have X?", lies a few percent of the time, and cannot say
 which bundles differ without a full list.
 
 Now each SUMMARY also carries a **sketch**: an invertible Bloom lookup table
-with 96 cells, 2,304 bytes, fixed size whatever the number of bundles. Every
-bundle id the phone holds (or has already delivered) is folded into three
+with 128 cells, 3,072 bytes, fixed size whatever the number of bundles. Every
+bundle id the phone holds (or has already delivered) is folded into four
 cells: a counter goes up, the id is XOR-ed in, a 32-bit check hash is XOR-ed
 in.
 
@@ -22,13 +22,13 @@ When the peer's sketch arrives, we subtract it from our own, cell by cell.
 Everything both sides hold cancels out exactly. What is left describes only
 the *difference*. Any cell whose counter is ±1 and whose check hash matches
 its id is "pure": it names one id that only one side has. We take that id out
-of its other two cells, which can make those pure too, and keep peeling.
+of its other three cells, which can make those pure too, and keep peeling.
 
 The result is the exact list of ids we hold that the peer lacks (we offer
 those, in priority order) and ids the peer holds that we lack (the peer
 offers those). No false positives, no missed bundles. It takes milliseconds.
 
-The sketch can describe a difference of roughly 50 ids. If the two phones
+The sketch can describe a difference of roughly 80 ids. If the two phones
 differ by more than that (first meeting of two full phones), peeling stalls;
 the sketch says "undecodable" and the engine falls back to the Bloom filters,
 exactly as before. The next SUMMARY, after that exchange, usually decodes.

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,7 +84,7 @@ import kotlin.math.sin
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, onBack: () -> Unit) {
+fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, onBack: () -> Unit, onOpenMap: () -> Unit = {}) {
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -144,6 +145,7 @@ fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
                     style = MaterialTheme.typography.bodySmall, color = m.textMuted,
                 )
             }
+            IconButton(onClick = onOpenMap) { Icon(Icons.Rounded.Map, contentDescription = "Open the map", tint = m.signal) }
             IconButton(onClick = { showPin = true }) { Icon(Icons.Rounded.AddLocationAlt, contentDescription = "Drop a pin", tint = m.signal) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

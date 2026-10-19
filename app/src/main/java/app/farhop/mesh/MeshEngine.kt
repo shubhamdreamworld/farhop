@@ -47,6 +47,7 @@ import app.farhop.protocol.Payload
 import app.farhop.protocol.Presence
 import app.farhop.protocol.Probe
 import app.farhop.protocol.Sketch
+import app.farhop.protocol.TripPack
 import app.farhop.protocol.Fountain
 import app.farhop.protocol.RelayHello
 import app.farhop.protocol.Summary
@@ -1620,6 +1621,59 @@ class MeshEngine(
         db.channels().touch(channelId, now)
         post { pushToAllLinks() }
         return id
+    }
+
+    // ---- trip packs ---------------------------------------------------------
+
+    /**
+     * One scan configures the phone: joins the channels, stores the groups
+     * with the member keys in the pack (as joined: scanning was the choice),
+     * adds unknown members as contacts without any consent, stars the named
+     * friends and applies the field settings. Nothing here can let anyone
+     * message us: consent stays mutual as always.
+     */
+    suspend fun applyTripPack(p: TripPack): String {
+        val me = identityStore.current ?: return "Set up your identity first."
+        val now = System.currentTimeMillis()
+        var channels = 0; var groups = 0; var people = 0; var stars = 0
+        for (c in p.channels) if (joinChannel(c.name, c.passphrase, c.hours * 60L * 60 * 1000) != null) channels++
+        for (g in p.groups) {
+            val gid = g.id.toHex()
+            val creatorId = g.creator.toHex()
+            if (g.members.none { NodeId.of(it.signPub).toHex() == me.nodeIdHex }) continue // not for me
+            if (g.members.any { it.signPub.size != Crypto.KEY_BYTES || !Crypto.isUsableX25519(it.dhPub) }) continue
+            val existing = db.groups().get(gid)
+            db.groups().upsert(GroupEntity(gid, g.name.trim().take(MAX_NAME_CHARS).ifEmpty { "Group" }, creatorId, existing?.createdAt ?: now, joined = true, hue = hueOf(gid), lastActivityAt = now, invitedBy = existing?.invitedBy))
+            db.groups().clearMembers(gid)
+            for (m in g.members) {
+                val id = NodeId.of(m.signPub).toHex()
+                val name = m.name.trim().take(MAX_NAME_CHARS).ifEmpty { "Unnamed" }
+                db.groups().upsertMember(GroupMemberEntity(gid, id, name, m.signPub, m.dhPub, m.kemHash))
+                if (id != me.nodeIdHex && db.contacts().get(id) == null) {
+                    db.contacts().upsert(ContactEntity(id, name, m.signPub, m.dhPub, verified = false, blocked = false, firstSeenAt = now, lastSeenAt = now, hue = hueOf(id), kemHash = m.kemHash, metVia = MetVia.QR))
+                    people++
+                }
+            }
+            groups++
+        }
+        for (id in p.star) if (db.contacts().get(id) != null) { db.contacts().setStarred(id, true); stars++ }
+        p.shareLocation?.let { settingsRepo.setShareLocation(it) }
+        p.sosListen?.let { settingsRepo.setSosListen(it) }
+        p.nightMode?.let { settingsRepo.setNightMode(it) }
+        reprobe()
+        return buildString {
+            append("Trip \"${p.name}\" set up: ")
+            val parts = ArrayList<String>()
+            if (channels > 0) parts += "$channels channel${if (channels == 1) "" else "s"}"
+            if (groups > 0) parts += "$groups group${if (groups == 1) "" else "s"}"
+            if (people > 0) parts += "$people new contact${if (people == 1) "" else "s"} (friend requests still needed)"
+            if (stars > 0) parts += "$stars starred"
+            append(if (parts.isEmpty()) "nothing new for this phone." else parts.joinToString(", ") + ".")
+        }
+    }
+
+    suspend fun groupsForPack(): List<TripPack.Group> = db.groups().all().filter { it.joined }.map { g ->
+        TripPack.Group(g.id.hexToBytes(), g.name, g.creatorId.hexToBytes(), db.groups().members(g.id).map { MemberCard(it.name, it.signPub, it.dhPub, it.kemHash) })
     }
 
     private suspend fun deliverChannel(me: LocalIdentity, bundle: Bundle, payload: Payload, channelId: String) {

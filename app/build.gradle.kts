@@ -18,8 +18,8 @@ android {
         // Bluetooth/Wi-Fi permission handling. Older phones are out of scope for now.
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -89,6 +89,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     // Latest emoji font bundled, so every emoji renders the same on every phone, offline.
     implementation(libs.androidx.emoji2.bundled)
+    // Offline vector maps from .mbtiles packs the user imports; the app never downloads tiles.
+    implementation(libs.maplibre.android)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

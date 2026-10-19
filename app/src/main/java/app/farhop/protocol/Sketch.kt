@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 /**
  * Exact set reconciliation with an invertible Bloom lookup table (IBLT).
  *
- * Each side folds every bundle id it holds into [CELLS] cells (count, XOR of
+ * Each side folds every bundle id it holds into 4 of [CELLS] cells (count, XOR of
  * ids, XOR of a check hash). Subtracting the peer's table from ours leaves a
  * table that describes only the *difference*: ids in one set but not the
  * other. Peeling cells whose count is ±1 and whose check matches recovers
@@ -14,7 +14,7 @@ import java.nio.ByteBuffer
  * as the difference is below roughly [CELLS] / 1.4. If it is not, [decode]
  * says so and the caller falls back to the Bloom filters.
  *
- * Wire size is fixed: CELLS × (4 + 16 + 4) bytes ≈ 2.3 KB, good for differences of ~50 ids.
+ * Wire size is fixed: CELLS × (4 + 16 + 4) bytes = 3 KB, good for differences of ~80 ids.
  */
 class Sketch private constructor(private val count: IntArray, private val keys: ByteArray, private val checks: IntArray) {
 
@@ -85,8 +85,8 @@ class Sketch private constructor(private val count: IntArray, private val keys: 
 
     companion object {
         const val ID_BYTES = 16
-        const val CELLS = 96
-        const val HASHES = 3
+        const val CELLS = 128
+        const val HASHES = 4
         const val CELL_BYTES = 4 + ID_BYTES + 4
         const val BYTES = CELLS * CELL_BYTES
 
