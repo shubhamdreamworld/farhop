@@ -221,7 +221,7 @@ the last accepted one for that `talk`.
 
 | Addition | Where | Wire |
 |---|---|---|
-| Sketch | `Summary.sketch` | 64 cells × (count i32 ‖ idXor[16] ‖ check u32) = 1,536 bytes; IBLT with 3 hashes (`SHA-256(id ‖ 0x10+i)` → cell, `SHA-256(id ‖ 0x7F)` → check). Receiver computes `mine − theirs` and peels; undecodable → Bloom fallback. |
+| Sketch | `Summary.sketch` | 96 cells × (count i32 ‖ idXor[16] ‖ check u32) = 2,304 bytes; IBLT with 3 hashes (`SHA-256(id ‖ 0x10+i)` → cell, `SHA-256(id ‖ 0x7F)` → check). Receiver computes `mine − theirs` and peels; undecodable → Bloom fallback. |
 | Repair symbol | `MediaChunk.seed` | `index ≥ chunks`, `data` = Σ coef[i]·slice[i] over GF(256) (poly 0x11D), `coef = xorshift32(seed)` bytes, never all zero. Plain slices keep `seed = null`. Receiver solves by Gaussian elimination from any K independent symbols. |
 | CHAIN_PING | `BundleKind = 16` | Sent after AUTH, sealed with the new chain, `maxHops = 0`, 10-min TTL; the ACK carries `hops`. A chain is used for sealing only once confirmed (opened a bundle sealed with it, or got an ACK for one). |
 

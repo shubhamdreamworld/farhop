@@ -11,12 +11,13 @@ import kotlin.random.Random
 
 class ReconciliationAndCodingTest {
 
-    private fun ids(n: Int) = List(n) { Crypto.randomBytes(16) }
+    private val rnd = Random(20261020)
+    private fun ids(n: Int) = List(n) { ByteArray(16).also { rnd.nextBytes(it) } }
     private fun keys(l: List<ByteArray>) = l.map { it.toList() }.toSet()
 
     @Test
     fun sketchDecodesExactDifferencesUpToDozens() {
-        for (diff in listOf(0, 1, 2, 5, 13, 24, 36)) {
+        for (diff in listOf(0, 1, 2, 5, 13, 24, 32, 40)) {
             val common = ids(500)
             val mine = ids(diff / 2 + diff % 2)
             val theirs = ids(diff / 2)
@@ -36,7 +37,7 @@ class ReconciliationAndCodingTest {
         // 600 differing ids in 64 cells: not decodable, must say so rather than invent ids.
         assertNull(a.subtract(b).decode())
         assertEquals(Sketch.BYTES, a.toBytes().size)
-        assertTrue(Sketch.BYTES < 2048)
+        assertTrue(Sketch.BYTES < 4096)
         assertNull(Sketch.fromBytes(ByteArray(10)))
         // Identical sets: empty difference.
         val same = ids(200)

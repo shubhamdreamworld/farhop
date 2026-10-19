@@ -14,7 +14,7 @@ import java.nio.ByteBuffer
  * as the difference is below roughly [CELLS] / 1.4. If it is not, [decode]
  * says so and the caller falls back to the Bloom filters.
  *
- * Wire size is fixed: CELLS × (4 + 16 + 4) bytes ≈ 1.5 KB.
+ * Wire size is fixed: CELLS × (4 + 16 + 4) bytes ≈ 2.3 KB, good for differences of ~50 ids.
  */
 class Sketch private constructor(private val count: IntArray, private val keys: ByteArray, private val checks: IntArray) {
 
@@ -85,7 +85,7 @@ class Sketch private constructor(private val count: IntArray, private val keys: 
 
     companion object {
         const val ID_BYTES = 16
-        const val CELLS = 64
+        const val CELLS = 96
         const val HASHES = 3
         const val CELL_BYTES = 4 + ID_BYTES + 4
         const val BYTES = CELLS * CELL_BYTES
