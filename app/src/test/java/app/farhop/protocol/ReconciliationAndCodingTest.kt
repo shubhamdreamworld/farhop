@@ -65,8 +65,8 @@ class ReconciliationAndCodingTest {
             // Shuffled, with duplicates, still fine.
             val shuffled = (keep + fresh + keep).shuffled(rnd)
             assertArrayEquals(file, join(Fountain.decode(k, slice, shuffled)!!, size))
-            // Not enough: null.
-            if (k > 1) assertNull(Fountain.decode(k, slice, keep.take(1) + fresh.take(1)))
+            // K − 1 symbols are never enough.
+            if (k > 1) assertNull(Fountain.decode(k, slice, (keep + fresh).take(k - 1)))
             assertTrue(repairs.isNotEmpty())
         }
     }
