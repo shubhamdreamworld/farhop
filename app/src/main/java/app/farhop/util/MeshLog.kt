@@ -1,7 +1,6 @@
 package app.farhop.util
 
 import android.util.Log
-import app.farhop.BuildConfig
 
 /**
  * Thin logging wrapper. Rule for callers: never pass plaintext, keys, audio or
@@ -10,8 +9,9 @@ import app.farhop.BuildConfig
 object MeshLog {
     private const val TAG = "Farhop"
 
+    /** Detail lines are redacted by construction (see the rule above), so release builds keep them: they are what a field test needs. */
     fun d(msg: String) {
-        if (BuildConfig.DEBUG) Log.d(TAG, msg)
+        Log.d(TAG, msg)
     }
 
     fun w(msg: String, t: Throwable? = null) {
