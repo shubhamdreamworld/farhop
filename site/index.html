@@ -43,7 +43,7 @@
       "downloadUrl": "https://github.com/shubhamdreamworld/farhop-releases/releases/latest",
       "image": "https://farhop.netlify.app/posters/farhop-og.png",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-      "featureList": "Push-to-talk voice, Walkie mode with channels, SOS distress beacon, compass radar, voice notes, ephemeral channels, night mode, end-to-end encrypted text, photos and short clips, store-and-forward mesh delivery, mutual-consent contacts, groups, passcode vault, post-quantum encryption",
+      "featureList": "Push-to-talk voice, Walkie mode with channels, SOS distress beacon, compass radar, offline maps, trip QR packs, Wi-Fi Aware links, hotspot APK sideload, voice notes, ephemeral channels, night mode, end-to-end encrypted text, photos and short clips, store-and-forward mesh delivery, mutual-consent contacts, groups, passcode vault, post-quantum encryption",
       "author": { "@type": "Person", "name": "shubhamdreamworld", "url": "https://github.com/shubhamdreamworld" }
     },
     {
@@ -118,6 +118,7 @@
     <div><b>∞</b><span>hops, phone to phone</span></div>
     <div><b>14 d</b><span>a message can wait for a path</span></div>
     <div><b>SOS</b><span>heard by any Farhop phone, paired or not</span></div>
+    <div><b>0</b><span>tiles downloaded: maps come as packs</span></div>
     <div><b>256-bit</b><span>sealed, forward secret, post-quantum</span></div>
   </section>
 
@@ -138,6 +139,11 @@
       <article class="card"><div class="ico">🗣️</div><h3>Voice notes through the mesh</h3><p>Record up to 15 seconds in a chat; it arrives even when the other phone is out of range. Notes from starred friends play out loud the moment they land: radio mode.</p></article>
       <article class="card"><div class="ico">#️⃣</div><h3>Ephemeral channels</h3><p>A name and a passphrase make a room: #basecamp, #medical, #bus3. Everyone who types the same two words is in. It lives 12, 24 or 72 hours, then vanishes.</p></article>
       <article class="card"><div class="ico">🌙</div><h3>Field tab and night mode</h3><p>Three glove-sized buttons: Hold to Talk, SOS, Radar. A one-tap true-black palette with red light keeps your night vision and spares the battery.</p></article>
+      <article class="card"><div class="ico">📶</div><h3>Fast Wi-Fi links</h3><p>On phones with Wi-Fi Aware, Farhop opens direct Wi-Fi-speed links with no prompts and no hotspot, alongside Bluetooth. Photos and clips fly.</p></article>
+      <article class="card"><div class="ico">📲</div><h3>Give Farhop to a phone nearby</h3><p>Your phone becomes a hotspot and serves the app to any phone that joins. No internet, no app store: the mesh spreads itself.</p></article>
+      <article class="card"><div class="ico">🗺️</div><h3>Offline map</h3><p>Import a map pack once and see roads, water and terrain with everyone's position on it. Without a pack, a plain grid still shows where everyone is. Nothing is ever downloaded.</p></article>
+      <article class="card"><div class="ico">🎒</div><h3>Trip packs</h3><p>One QR at the trailhead sets up the whole team: channels with passphrases, groups, who to star, field settings. Scan once, done.</p></article>
+      <article class="card"><div class="ico">🧮</div><h3>Exact sync, resumable media</h3><p>Two phones exchange a 3 KB sketch and know precisely what the other lacks. Photos complete from any enough pieces, from any relays, with no missing-slice stalls.</p></article>
       <article class="card"><div class="ico">🛡️</div><h3>Vault and self-wipe</h3><p>A 6-digit passcode guards an encrypted vault. Five wrong tries erase the app. Uninstalling removes everything.</p></article>
       <article class="card"><div class="ico">📡</div><h3>Store, carry, forward</h3><p>Binary spray-and-wait, Bloom summaries and trust-tiered budgets, so the mesh stays fair even when strangers relay for you.</p></article>
     </div>
@@ -202,6 +208,10 @@ priority   SOS › control › text › media (relay & evict)
 sos        sealed parcels + BLE beacon 0xFFFF "FHS1"
 channel    HKDF(name, passphrase) · 12/24/72 h · flood
 radar      GPS + rotation vector · haversine · pins
+sync       IBLT sketch 128 cells · exact set difference
+media      GF(256) rateless · any K of K+30% symbols
+aware      NAN publish/subscribe · PSK data path · u32-framed
+map        MapLibre · .mbtiles packs · never downloads
 storage    SQLCipher · Argon2id vault · Keystore-bound
 voice      per-link key · Opus/PCM 16 kHz · PTT
 attack     5 misses → self-wipe · uninstall → wipe</pre>
