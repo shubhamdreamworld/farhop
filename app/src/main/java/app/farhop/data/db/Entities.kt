@@ -136,6 +136,8 @@ data class MediaChunkEntity(
     val contactId: String,
     val data: ByteArray,
     val receivedAt: Long,
+    /** Rateless repair symbol: the seed its coefficients come from. Null for a plain slice. */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val seed: Int? = null,
 )
 
 object BundleState {
@@ -214,6 +216,13 @@ data class SessionChainEntity(
     val period: Long,
     val createdAt: Long,
     val lastUsedAt: Long,
+    /**
+     * When we learned the other phone really holds this chain (it sealed
+     * something with it, or acknowledged something we sealed with it). Until
+     * then we never seal with it: a handshake that completed on one side only
+     * would otherwise make every message unopenable.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val confirmedAt: Long? = null,
 )
 
 /**

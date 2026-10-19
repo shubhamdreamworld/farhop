@@ -23,9 +23,9 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         WaypointEntity::class,
         SosEventEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
-    autoMigrations = [androidx.room.AutoMigration(from = 3, to = 4), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6)],
+    autoMigrations = [androidx.room.AutoMigration(from = 3, to = 4), androidx.room.AutoMigration(from = 4, to = 5), androidx.room.AutoMigration(from = 5, to = 6), androidx.room.AutoMigration(from = 6, to = 7)],
 )
 abstract class MeshDatabase : RoomDatabase() {
     abstract fun contacts(): ContactDao

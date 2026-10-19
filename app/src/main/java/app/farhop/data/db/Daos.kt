@@ -298,6 +298,18 @@ interface BundleDao {
     )
     suspend fun forRelay(peerId: String, now: Long, limit: Int): List<BundleEntity>
 
+    /** The same eligibility, restricted to ids the peer's sketch says it lacks. */
+    @Query(
+        """
+        SELECT * FROM bundles b WHERE b.state = 0 AND b.id IN (:ids) AND b.dstId != :peerId AND b.srcId != :peerId
+          AND b.expiresAt > :now AND b.hops < b.maxHops AND b.copies > 1
+          AND (b.receivedFrom IS NULL OR b.receivedFrom != :peerId)
+          AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.bundleId = b.id AND h.peerId = :peerId)
+        ORDER BY b.priority ASC, b.sizeBytes ASC, b.expiresAt ASC LIMIT :limit
+        """
+    )
+    suspend fun forRelayIn(peerId: String, now: Long, ids: List<String>, limit: Int): List<BundleEntity>
+
     @Query("SELECT id FROM bundles WHERE state = 0")
     suspend fun heldIds(): List<String>
 
@@ -393,9 +405,16 @@ interface ChainDao {
     @Query("SELECT * FROM chains WHERE chainId = :chainId")
     suspend fun get(chainId: String): SessionChainEntity?
 
-    /** Newest chain for a contact: the one we seal with. */
+    /** Newest chain for a contact. */
     @Query("SELECT * FROM chains WHERE contactId = :contactId ORDER BY createdAt DESC LIMIT 1")
     suspend fun latestFor(contactId: String): SessionChainEntity?
+
+    /** Newest chain the other side has proven to hold: the one we seal with. */
+    @Query("SELECT * FROM chains WHERE contactId = :contactId AND confirmedAt IS NOT NULL ORDER BY createdAt DESC LIMIT 1")
+    suspend fun latestConfirmedFor(contactId: String): SessionChainEntity?
+
+    @Query("UPDATE chains SET confirmedAt = :at WHERE chainId = :chainId AND confirmedAt IS NULL")
+    suspend fun confirm(chainId: String, at: Long)
 
     @Query("SELECT * FROM chains")
     suspend fun all(): List<SessionChainEntity>

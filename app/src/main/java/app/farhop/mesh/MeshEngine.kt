@@ -46,6 +46,8 @@ import app.farhop.protocol.MemberCard
 import app.farhop.protocol.Payload
 import app.farhop.protocol.Presence
 import app.farhop.protocol.Probe
+import app.farhop.protocol.Sketch
+import app.farhop.protocol.Fountain
 import app.farhop.protocol.RelayHello
 import app.farhop.protocol.Summary
 import app.farhop.protocol.VoiceCodec
@@ -180,6 +182,8 @@ class MeshEngine(
         var talkBase: Int = 0
         var peerTalkBase: Int = 0
         var peerHave: Bloom? = null
+        /** From the peer's sketch: the ids we hold that it lacks. Null = unknown, use the Bloom filter. */
+        var peerLacks: HashSet<String>? = null
         var summarySent = false
         var sent = 0
         var received = 0
@@ -682,8 +686,23 @@ class MeshEngine(
         chains.establish(contact.nodeId, secrets.root)
         linksMutex.withLock { publishLinks() }
         MeshLog.d("link ${MeshLog.short(link.endpointId)} authenticated as ${MeshLog.short(contact.nodeId)}")
+        sendChainPing(me, contact)
         sendSummary(link)
         pushBundles(link)
+    }
+
+    /**
+     * A chain is only sealed with once the other side has proven it holds
+     * it. Right after a handshake each side sends a tiny bundle sealed with
+     * the new chain; opening it is the proof, and the reply closes the loop.
+     * A handshake that completed on one side only therefore never produces
+     * unopenable mail: until confirmed, messages go without the chain.
+     */
+    private suspend fun sendChainPing(me: LocalIdentity, contact: ContactEntity) {
+        val chain = chains.unconfirmedLatest(contact.nodeId) ?: return
+        val settings = settingsRepo.current()
+        val b = seal(me, contact.target(), BundleKind.CHAIN_PING, Payload(senderSignPub = me.signPub, senderName = me.name), settings, copies = 1, ttlMillis = CHAIN_PING_TTL_MS, maxHops = 0, chainOverride = chain) ?: return
+        storeBundle(b, BundleOrigin.LOCAL, receivedFrom = null)
     }
 
     private suspend fun onRelayHello(link: Link) {
@@ -747,7 +766,21 @@ class MeshEngine(
         link.summarySent = true
         val held = db.bundles().heldIds().map { it.hexToBytes() }
         val delivered = db.bundles().deliveredIds().map { it.hexToBytes() }
-        send(link, Frame(t = FrameType.SUMMARY, summary = Summary(Bloom.of(held).toWire(), Bloom.of(delivered).toWire(), held.size)))
+        // Bloom filters for old versions and as the fallback; the sketch gives the exact difference.
+        val sketch = Sketch.of(held + delivered).toBytes()
+        send(link, Frame(t = FrameType.SUMMARY, summary = Summary(Bloom.of(held).toWire(), Bloom.of(delivered).toWire(), held.size, sketch)))
+    }
+
+    /**
+     * Subtracts the peer's sketch from ours: the ids only we hold are exactly
+     * what to offer. Null when the difference is too large to decode (then
+     * the Bloom path takes over) or the peer is on an older version.
+     */
+    private suspend fun exactOffers(s: Summary): HashSet<String>? {
+        val theirs = Sketch.fromBytes(s.sketch) ?: return null
+        val mine = Sketch.of((db.bundles().heldIds() + db.bundles().deliveredIds()).map { it.hexToBytes() })
+        val diff = mine.subtract(theirs).decode() ?: run { MeshLog.d("sketch undecodable; falling back to Bloom"); return null }
+        return diff.onlyInThis.mapTo(HashSet()) { it.toHex() }
     }
 
     /**
@@ -757,6 +790,7 @@ class MeshEngine(
      */
     private suspend fun onSummary(link: Link, s: Summary) {
         link.peerHave = Bloom.fromWire(s.have)
+        link.peerLacks = exactOffers(s)
         if (link.friend) {
             Bloom.fromWire(s.delivered)?.takeIf { it.fillRatio() <= MAX_BLOOM_FILL }?.let { done ->
                 for (b in db.bundles().carried()) {
@@ -880,8 +914,10 @@ class MeshEngine(
         maxHops: Int = settings.maxHops,
         /** Off for first-contact traffic (REQUEST/ACCEPT/STATUS): it must open even when one side forgot the chain. */
         useChain: Boolean = true,
+        /** The chain ping seals with a not-yet-confirmed chain on purpose. */
+        chainOverride: SessionChains.Sealing? = null,
     ): Bundle? {
-        val chain = if (useChain) chains.sealing(to.nodeId) else null
+        val chain = chainOverride ?: if (useChain) chains.sealing(to.nodeId) else null
         return BundleCodec.seal(
             sender = me,
             dstSignPub = to.signPub,
@@ -945,11 +981,16 @@ class MeshEngine(
             }
         }
         if (link.peerRelays && link.pushed < MAX_PUSH_PER_LINK) {
-            val candidates = db.bundles().forRelay(peerKey, now, (MAX_PUSH_PER_LINK - link.pushed).coerceAtMost(PUSH_BATCH))
+            val budget = (MAX_PUSH_PER_LINK - link.pushed).coerceAtMost(PUSH_BATCH)
+            val lacks = link.peerLacks
+            val candidates = if (lacks != null) {
+                // Exact: only what the sketch proved the peer does not have, in relay priority order.
+                if (lacks.isEmpty()) emptyList() else lacks.take(MAX_SKETCH_QUERY).chunked(400).flatMap { db.bundles().forRelayIn(peerKey, now, it, budget) }.take(budget)
+            } else db.bundles().forRelay(peerKey, now, budget)
             for (b in candidates) {
-                if (link.peerHave?.mightContain(b.id.hexToBytes()) == true) continue
+                if (lacks == null && link.peerHave?.mightContain(b.id.hexToBytes()) == true) continue
                 if (link.anonymous && db.handoffs().anonymousCountFor(b.id) >= MAX_ANON_HANDOFFS) continue
-                offer(link, b, toDestination = false)
+                if (offer(link, b, toDestination = false)) lacks?.remove(b.id)
             }
         }
     }
@@ -1030,8 +1071,10 @@ class MeshEngine(
             val chainKey = bundle.h.chain?.let { chains.opening(it, bundle.h.period) }
             val payload = BundleCodec.open(me, bundle) { _, _ -> chainKey }
             if (payload == null) {
-                MeshLog.w("bundle ${MeshLog.short(id)} addressed to us failed to open"); return
+                MeshLog.w("bundle ${MeshLog.short(id)} addressed to us failed to open (chain ${bundle.h.chain?.toHex()?.let { MeshLog.short(it) } ?: "none"}, known=${chainKey != null})"); return
             }
+            // The sender sealed with this chain, so it holds it: safe for us to seal with too.
+            bundle.h.chain?.let { chains.confirm(it) }
             storeBundle(bundle, BundleOrigin.RELAY, receivedFrom = peerKey)
             db.bundles().setState(id, BundleState.DELIVERED)
             sendHave(link, bundle.h.id)
@@ -1153,6 +1196,8 @@ class MeshEngine(
                 // Only the bundle's destination can mark it delivered.
                 val acked = payload.ackOf?.toHex() ?: return
                 val own = db.messages().get(acked)
+                // Any acknowledged bundle we sealed with a chain proves the recipient holds that chain.
+                db.bundles().get(acked)?.let { e -> Wire.decode(e.bytes)?.bundle?.h?.chain?.let { chains.confirm(it) } }
                 if (own != null) {
                     if (own.contactId != senderId || !own.outgoing) return
                     db.bundles().setState(acked, BundleState.DELIVERED)
@@ -1232,20 +1277,36 @@ class MeshEngine(
                 val c = existing ?: return
                 if (!c.mutual) return
                 val chunk = payload.chunk ?: return
-                if (chunk.id.size != 16 || chunk.index < 0 || chunk.index >= Media.MAX_CHUNKS || chunk.data.isEmpty() || chunk.data.size > Media.CHUNK_BYTES) return
+                if (chunk.id.size != 16 || chunk.index < 0 || chunk.index >= Media.MAX_CHUNKS * 2 || chunk.data.isEmpty() || chunk.data.size > Media.CHUNK_BYTES) return
                 val mediaId = chunk.id.toHex()
                 val media = db.media().get(mediaId)
                 if (media != null) {
                     if (media.state == MediaState.COMPLETE || media.outgoing || media.contactId != senderId) return
-                    if (chunk.index >= media.chunks || chunk.data.size != Media.sliceSize(chunk.index, media.totalBytes, media.chunkBytes)) return
+                    val repair = chunk.seed != null
+                    if (repair) {
+                        // A repair symbol is always a full-size combination; its index only has to be unique.
+                        if (chunk.index < media.chunks || chunk.index >= media.chunks + Fountain.repairCount(media.chunks) * 2 + 2 || chunk.data.size != media.chunkBytes) return
+                    } else if (chunk.index >= media.chunks || chunk.data.size != Media.sliceSize(chunk.index, media.totalBytes, media.chunkBytes)) return
                 } else if (db.media().orphanCountFrom(senderId) >= MAX_ORPHAN_CHUNKS_PER_CONTACT) {
                     return
                 }
-                db.media().insertChunk(MediaChunkEntity(mediaId, chunk.index, senderId, chunk.data, now))
+                db.media().insertChunk(MediaChunkEntity(mediaId, chunk.index, senderId, chunk.data, now, chunk.seed))
                 if (media != null) {
                     db.media().refreshReceived(mediaId)
                     tryAssemble(me, c, mediaId)
                 }
+            }
+            BundleKind.CHAIN_PING -> {
+                // Opening it already confirmed their chain (see onBundle). Answer once so they confirm ours.
+                val c = existing ?: return
+                val chain = bundle.h.chain ?: return
+                if (chains.unconfirmedLatest(senderId)?.chainId?.contentEquals(chain) == true) {
+                    chains.confirm(chain)
+                }
+                val settings = settingsRepo.current()
+                val reply = seal(me, c.target(), BundleKind.ACK, Payload(senderSignPub = me.signPub, senderName = me.name, ackOf = bundle.h.id, hops = bundle.hops), settings, copies = 1, ttlMillis = CHAIN_PING_TTL_MS, maxHops = 0) ?: return
+                storeBundle(reply, BundleOrigin.LOCAL, receivedFrom = null)
+                pushToAllLinks()
             }
             BundleKind.SOS -> {
                 val c = existing ?: return
@@ -1279,16 +1340,22 @@ class MeshEngine(
         val media = db.media().get(mediaId) ?: return
         if (media.state == MediaState.COMPLETE) return
         if (db.media().chunkCount(mediaId) < media.chunks) return
-        // Only real slice numbers count; a stray index that arrived before the META is dropped, not fatal.
-        val parts = db.media().chunks(mediaId).filter { it.idx < media.chunks }
-        if (parts.size < media.chunks || parts.any { it.contactId != from.nodeId }) return
-        val out = java.io.ByteArrayOutputStream(media.totalBytes)
-        for ((i, p) in parts.withIndex()) {
-            if (p.idx != i || p.data.size != Media.sliceSize(i, media.totalBytes, media.chunkBytes)) { discardMedia(media); return }
-            out.write(p.data)
+        // Plain slices (padded to the slice size) and repair symbols together: any K independent ones will do.
+        val parts = db.media().chunks(mediaId).filter { it.contactId == from.nodeId }
+        val k = media.chunks
+        val symbols = parts.mapNotNull { p ->
+            when {
+                p.seed != null -> if (p.data.size == media.chunkBytes) Fountain.Symbol(p.idx, p.seed, p.data) else null
+                p.idx < k && p.data.size == Media.sliceSize(p.idx, media.totalBytes, media.chunkBytes) -> Fountain.Symbol(p.idx, null, p.data.copyOf(media.chunkBytes))
+                else -> null // a stray index that arrived before the META: ignored, not fatal
+            }
         }
-        val bytes = out.toByteArray()
-        if (bytes.size != media.totalBytes || !Crypto.sha256(bytes).contentEquals(media.sha256)) {
+        if (symbols.size < k) return
+        val slices = Fountain.decode(k, media.chunkBytes, symbols) ?: return // dependent symbols so far; wait for more
+        val bytes = ByteArray(media.totalBytes)
+        var off = 0
+        for (s in slices) { val n = minOf(s.size, media.totalBytes - off); if (n <= 0) break; System.arraycopy(s, 0, bytes, off, n); off += n }
+        if (off != media.totalBytes || !Crypto.sha256(bytes).contentEquals(media.sha256)) {
             MeshLog.w("media ${MeshLog.short(mediaId)} failed its hash; dropped"); discardMedia(media); return
         }
         files.write(mediaId, bytes)
@@ -1355,6 +1422,21 @@ class MeshEngine(
             ) ?: return null
             sliceBundles += b
             ids += b.h.id.toHex()
+        }
+        // Through the mesh, slices take different roads. Rateless repair symbols let the receiver finish
+        // from any K independent symbols instead of waiting for one particular missing slice.
+        if (!media.direct && chunks > 1) {
+            val padded = Fountain.slices(media.bytes, Media.CHUNK_BYTES)
+            for (r in 0 until Fountain.repairCount(chunks)) {
+                val seed = java.nio.ByteBuffer.wrap(Crypto.randomBytes(4)).int
+                val b = seal(
+                    me, contact.target(), BundleKind.MEDIA_CHUNK,
+                    Payload(senderSignPub = me.signPub, senderName = me.name, chunk = MediaChunk(mediaId, chunks + r, Fountain.repair(padded, seed), seed)), settings,
+                    copies = settings.sprayCopies, maxHops = settings.maxHops,
+                ) ?: return null
+                sliceBundles += b
+                ids += b.h.id.toHex()
+            }
         }
         files.write(mediaHex, media.bytes)
         db.messages().insert(
@@ -1776,6 +1858,9 @@ class MeshEngine(
         private const val HANDSHAKE_GRACE_MS = 6_000L
         private const val STATUS_TTL_MS = 24L * 60 * 60 * 1000
         private const val SOS_TTL_MS = 24L * 60 * 60 * 1000
+        private const val CHAIN_PING_TTL_MS = 10L * 60 * 1000
+        /** Most sketch-proven ids looked up per push; the rest wait for the next summary. */
+        private const val MAX_SKETCH_QUERY = 2000
         private const val LIVE_POSITION_TTL_MS = 60L * 60 * 1000
         private const val WAYPOINT_RETENTION_MS = 3L * 24 * 60 * 60 * 1000
         private const val SOS_RETENTION_MS = 7L * 24 * 60 * 60 * 1000

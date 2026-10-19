@@ -111,6 +111,8 @@ object BundleKind {
     const val WAYPOINT = 14
     /** Broadcast on an ephemeral channel: symmetric key from name + passphrase, flooded to everyone, opened by members. */
     const val CHANNEL = 15
+    /** Sent right after a handshake, sealed with the new chain, so each side learns the other really holds it. */
+    const val CHAIN_PING = 16
 
     /** Relay and delivery order (lower first), after the spec's Emergency > Audio > Text > Media. */
     fun priority(kind: Int): Int = when (kind) {
@@ -244,6 +246,8 @@ class Summary(
     val delivered: BloomWire,
     /** Number of bundles held, so the peer can size its offers. */
     val held: Int,
+    /** Exact set-difference sketch of everything held or delivered (see [Sketch]); absent on old versions. */
+    @ByteString val sketch: ByteArray? = null,
 )
 
 /**
@@ -367,6 +371,8 @@ class MediaChunk(
     @ByteString val id: ByteArray,
     val index: Int,
     @ByteString val data: ByteArray,
+    /** Repair symbol (rateless coding, see [Fountain]): coefficients come from this seed; null = the plain slice [index]. */
+    val seed: Int? = null,
 )
 
 /** Size rules for media, shared by sender, receiver and the UI. */

@@ -35,9 +35,9 @@ class SessionChains(private val dao: ChainDao, private val storage: SecretBox) {
         return id.toHex()
     }
 
-    /** Newest chain with [contactId], advanced to the current period for sealing. Null = never linked directly. */
+    /** Newest chain with [contactId] that the other side has proven to hold, advanced to the current period. Null = seal without a chain. */
     suspend fun sealing(contactId: String, now: Long = System.currentTimeMillis()): Sealing? {
-        val c = dao.latestFor(contactId) ?: return null
+        val c = dao.latestConfirmedFor(contactId) ?: return null
         val base = storage.unwrap(c.keyEnc) ?: return null
         val p = period(now)
         if (p < c.period) return null
@@ -53,6 +53,20 @@ class SessionChains(private val dao: ChainDao, private val storage: SecretBox) {
         val base = storage.unwrap(c.keyEnc) ?: return null
         dao.upsert(c.copy(lastUsedAt = now))
         return deriveForward(base, c.period, period)
+    }
+
+    /** The other side used this chain (or acknowledged a bundle sealed with it): it is safe to seal with. */
+    suspend fun confirm(chainId: ByteArray, now: Long = System.currentTimeMillis()) = dao.confirm(chainId.toHex(), now)
+
+    /** The newest chain for a contact that is not yet confirmed, for the post-handshake ping. */
+    suspend fun unconfirmedLatest(contactId: String): Sealing? {
+        val c = dao.latestFor(contactId) ?: return null
+        if (c.confirmedAt != null) return null
+        val base = storage.unwrap(c.keyEnc) ?: return null
+        val p = period(System.currentTimeMillis())
+        if (p < c.period) return null
+        val key = deriveForward(base, c.period, p) ?: return null
+        return Sealing(c.chainId.hexToBytes(), key, p)
     }
 
     /** Erases keys older than TTL + 1 period, and chains superseded for longer than that. */
