@@ -46,6 +46,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Phones are ARM; the emulator (x86_64) uses debug builds. Halves the download with MapLibre on board.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
         }
