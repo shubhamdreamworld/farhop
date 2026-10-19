@@ -27,7 +27,7 @@ Do these in order on three phones with the same Farhop version. T = the tablet o
 
 ## 6. Groups and channels
 14. Chats → + → Create group with P1 and P2; send "hi all". *Both receive; both can reply.*
-15. Chats → Channels → + Join: basecamp / sunrise / 24 h on all three. *Messages in the room appear on all three.*
+15. Chats → Rooms → + Join a room: basecamp / sunrise / 24 h on all three. *Messages in the room appear on all three.*
 
 ## 7. Radar, pins, SOS
 16. Radar on T: allow location, switch on **Share my position**. *Within 3 min P1's radar lists T with a distance.*
