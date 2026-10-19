@@ -52,11 +52,16 @@ class SideloadServer(private val context: Context, private val scope: CoroutineS
             wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
                 override fun onStarted(r: WifiManager.LocalOnlyHotspotReservation) {
                     reservation = r
-                    val conf = r.wifiConfiguration
-                    @Suppress("DEPRECATION")
-                    val ssid = conf?.SSID ?: "Farhop"
-                    @Suppress("DEPRECATION")
-                    val pass = conf?.preSharedKey ?: ""
+                    // Android 11+ reports the hotspot through SoftApConfiguration; the old field is null there.
+                    var ssid = "Farhop"; var pass = ""
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        val c = r.softApConfiguration
+                        @Suppress("DEPRECATION") run { ssid = c.ssid ?: ssid }
+                        pass = c.passphrase ?: pass
+                    } else {
+                        @Suppress("DEPRECATION") val conf = r.wifiConfiguration
+                        @Suppress("DEPRECATION") run { ssid = conf?.SSID ?: ssid; pass = conf?.preSharedKey ?: pass }
+                    }
                     val ip = hotspotAddress() ?: "192.168.43.1"
                     _hotspot.value = Hotspot(ssid, pass, "http://$ip:${ss.localPort}/")
                 }

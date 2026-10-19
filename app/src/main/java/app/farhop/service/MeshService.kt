@@ -281,7 +281,9 @@ class MeshService : Service() {
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         runCatching { app.farhop.audio.Tones.alarm(attrs) }
         runCatching {
-            val v = getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            // VibratorManager exists from Android 12 only; older phones use the plain Vibrator service.
+            val v: android.os.Vibrator? = if (Build.VERSION.SDK_INT >= 31) getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            else @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator)
             v?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 150, 400, 150, 800), -1))
         }
         val open = PendingIntent.getActivity(this, 7, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, "sos"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

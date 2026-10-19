@@ -21,7 +21,7 @@ import java.io.File
  * Keystore) in app-private storage. There is deliberately no export: identity
  * recovery is a separate, explicit flow (see docs/security.md).
  */
-class IdentityStore(context: Context, private val box: SecretBox) {
+class IdentityStore(context: Context, private val box: SecretBox, private val fileName: String = "identity.bin") {
 
     @OptIn(ExperimentalSerializationApi::class)
     @Serializable
@@ -38,7 +38,7 @@ class IdentityStore(context: Context, private val box: SecretBox) {
         @ByteString val kemPub: ByteArray? = null,
     )
 
-    private val file = File(context.filesDir, "identity.bin")
+    private val file = File(context.filesDir, fileName)
     private val mutex = Mutex()
     private val cbor = Cbor { ignoreUnknownKeys = true }
 

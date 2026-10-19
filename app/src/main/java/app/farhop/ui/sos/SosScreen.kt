@@ -64,7 +64,10 @@ fun SosScreen(container: AppContainer, onBack: () -> Unit, onOpenRadar: () -> Un
     val events by container.messages.sosEvents().collectAsStateWithLifecycle(initialValue = emptyList())
     var note by remember { mutableStateOf("") }
     var here by remember { mutableStateOf<Locator.Fix?>(null) }
-    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    var pendingNote by remember { mutableStateOf<String?>(null) }
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        pendingNote?.let { n -> pendingNote = null; container.sos.trigger(n) }
+    }
     LaunchedEffect(Unit) { here = container.sos.locator.lastKnown() }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.statusBars)) {
@@ -94,8 +97,9 @@ fun SosScreen(container: AppContainer, onBack: () -> Unit, onOpenRadar: () -> Un
                         }
                         Box(
                             Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(999.dp)).background(m.danger).clickable {
-                                if (!Permissions.granted(context, Permissions.location)) locLauncher.launch(Permissions.location.toTypedArray())
-                                container.sos.trigger(note)
+                                // Ask for location first so the very first shout carries a position; the alarm goes out either way.
+                                if (!Permissions.granted(context, Permissions.location)) { pendingNote = note; locLauncher.launch(Permissions.location.toTypedArray()) }
+                                else container.sos.trigger(note)
                             },
                             contentAlignment = Alignment.Center,
                         ) {

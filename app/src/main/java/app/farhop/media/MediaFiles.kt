@@ -11,8 +11,8 @@ import java.io.File
  * Playing a video needs a plain file for the system player; that lives in the
  * cache for the few seconds it is on screen and is deleted right after.
  */
-class MediaFiles(context: Context, private val box: SecretBox) {
-    private val dir = File(context.filesDir, "media")
+class MediaFiles(context: Context, private val box: SecretBox, dirName: String = "media") {
+    private val dir = File(context.filesDir, dirName)
     private val playDir = File(context.cacheDir, "play")
 
     fun write(id: String, bytes: ByteArray) {

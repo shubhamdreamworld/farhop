@@ -10,6 +10,9 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -37,17 +40,36 @@ class Locator(private val context: Context) {
         return best.toFix(stale = System.currentTimeMillis() - best.time > 2 * 60_000L)
     }
 
-    /** Waits up to [timeoutMs] for a fresh fix; falls back to the last known one. */
+    /**
+     * Waits up to [timeoutMs] for a fresh fix from every enabled provider at
+     * once (fused on Android 12+, GPS, network) and takes the first that
+     * answers; falls back to the last known one. Indoors the network fix
+     * arrives in a second while GPS would wait for the sky.
+     */
     @Suppress("MissingPermission")
     suspend fun current(timeoutMs: Long = 15_000L): Fix? {
         if (!permitted() || !enabled()) return lastKnown()
         val m = lm ?: return lastKnown()
-        val provider = when {
-            runCatching { m.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) -> LocationManager.GPS_PROVIDER
-            runCatching { m.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) -> LocationManager.NETWORK_PROVIDER
-            else -> return lastKnown()
-        }
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER); add(LocationManager.NETWORK_PROVIDER)
+        }.filter { p -> runCatching { m.isProviderEnabled(p) }.getOrDefault(false) }
+        if (providers.isEmpty()) return lastKnown()
         val fresh = withTimeoutOrNull(timeoutMs) {
+            coroutineScope {
+                val results = Channel<Location?>(providers.size)
+                providers.forEach { p -> launch { results.send(runCatching { one(m, p, timeoutMs) }.getOrNull()) } }
+                var got: Location? = null
+                repeat(providers.size) { if (got == null) { val r = results.receive(); if (r != null) got = r } }
+                got
+            }
+        }
+        return fresh?.toFix(stale = false) ?: lastKnown()
+    }
+
+    @Suppress("MissingPermission")
+    private suspend fun one(m: LocationManager, provider: String, timeoutMs: Long): Location? =
+        withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<Location?> { cont ->
                 if (Build.VERSION.SDK_INT >= 30) {
                     val signal = CancellationSignal()
@@ -68,8 +90,6 @@ class Locator(private val context: Context) {
                 }
             }
         }
-        return fresh?.toFix(stale = false) ?: lastKnown()
-    }
 
     private fun Location.toFix(stale: Boolean) = Fix(latitude, longitude, if (hasAccuracy()) accuracy.toInt() else 999, time, stale)
 

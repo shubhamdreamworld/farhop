@@ -71,6 +71,18 @@ fun FieldScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
     val active by container.sos.active.collectAsStateWithLifecycle()
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     var arming by remember { mutableStateOf(false) }
+    // Why a press bounced back: the walkie layer says so, the dashboard shows it.
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        container.walkie.events.collect {
+            notice = when (it) {
+                app.farhop.audio.WalkieController.Event.BUSY -> "Busy: someone is talking"
+                app.farhop.audio.WalkieController.Event.OUT_OF_RANGE -> if (walkie.channel == null) "Pick who to talk to on the Talk tab first" else "Nobody in range right now"
+                app.farhop.audio.WalkieController.Event.NO_MIC -> "Allow the microphone to talk"
+            }
+        }
+    }
+    LaunchedEffect(notice) { if (notice != null) { delay(3_000); notice = null } }
     var armProgress by remember { mutableStateOf(0f) }
 
     LaunchedEffect(arming) {
@@ -127,7 +139,7 @@ fun FieldScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Rounded.Mic, contentDescription = null, tint = if (talking) m.onSignal else m.signal, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(if (talking) "TALKING" else if (receiving) "LISTENING" else "HOLD TO TALK", fontSize = 28.sp, fontWeight = FontWeight.Black, color = if (talking) m.onSignal else MaterialTheme.colorScheme.onSurface, letterSpacing = 2.sp)
+                Text(if (talking) "TALKING" else if (receiving) "LISTENING" else notice ?: "HOLD TO TALK", fontSize = 28.sp, fontWeight = FontWeight.Black, color = if (talking) m.onSignal else MaterialTheme.colorScheme.onSurface, letterSpacing = 2.sp)
                 Text(
                     when {
                         walkie.channel == null -> "Pick a channel on the Talk tab"
