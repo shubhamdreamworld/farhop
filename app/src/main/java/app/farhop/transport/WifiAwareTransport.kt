@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,7 +71,11 @@ class WifiAwareTransport(
     private val _discovering = MutableStateFlow(false)
     override val discovering: StateFlow<Boolean> = _discovering
 
-    init { scope.launch { for (e in inbox) _events.emit(e) } }
+    init { scope.launch {
+            // A SharedFlow drops values while nobody listens; wait for the engine before pumping.
+            _events.subscriptionCount.first { it > 0 }
+            for (e in inbox) _events.emit(e)
+        } }
 
     private val handler = Handler(Looper.getMainLooper())
     private val manager: WifiAwareManager? get() = context.getSystemService(Context.WIFI_AWARE_SERVICE) as? WifiAwareManager

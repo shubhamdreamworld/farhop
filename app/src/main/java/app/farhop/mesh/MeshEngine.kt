@@ -275,7 +275,7 @@ class MeshEngine(
                 transport.events.map<TransportEvent, suspend () -> Unit> { ev -> { handle(ev) } },
                 commands.receiveAsFlow(),
             ).collect { step ->
-                try { step() } catch (e: Exception) { MeshLog.w("engine step failed", e) }
+                try { step() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { MeshLog.w("engine step failed", e) }
             }
         }
         maintenanceJob = scope.launch { maintenanceLoop() }
@@ -345,7 +345,7 @@ class MeshEngine(
     private suspend fun powerLoop() {
         while (scope.isActive) {
             // A Nearby or DataStore hiccup must not end the duty cycle for good.
-            runCatching { powerTick() }.onFailure { MeshLog.w("power tick failed", it); delay(POWER_TICK_MS) }
+            try { powerTick() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { MeshLog.w("power tick failed", e); delay(POWER_TICK_MS) }
         }
     }
 

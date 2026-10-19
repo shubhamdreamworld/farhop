@@ -8,6 +8,7 @@ import app.farhop.transport.TransportState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +39,11 @@ class LoopbackTransport private constructor(private val scope: CoroutineScope, p
     @Volatile var sentFrames = 0
     @Volatile var droppedFrames = 0
 
-    init { scope.launch { for (e in inbox) _events.emit(e) } }
+    init { scope.launch {
+            // A SharedFlow drops values while nobody listens; wait for the engine before pumping.
+            _events.subscriptionCount.first { it > 0 }
+            for (e in inbox) _events.emit(e)
+        } }
 
     override fun start(localName: String) { _state.value = TransportState.RUNNING; _discovering.value = true; tryConnect() }
     override fun stop() { _state.value = TransportState.STOPPED; _discovering.value = false; connected = false; _endpoints.value = emptyMap() }

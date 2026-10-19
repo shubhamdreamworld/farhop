@@ -145,6 +145,7 @@ class MeshFlowTest {
         assertTrue("some slices were dropped", a.transport.droppedFrames > 0)
         assertTrue(bytes.contentEquals(b.files.read(media.id)!!))
         until(what = "A sees the photo delivered") { a.db.messages().get(msgId)?.takeIf { it.state == MessageState.DELIVERED } }
+        Unit
     }
 
     @Test
@@ -189,6 +190,7 @@ class MeshFlowTest {
         assertTrue(ev.lat != null)
         assertTrue(a.engine.sendSos(SosBody(at = System.currentTimeMillis(), cancel = true)))
         until(what = "B sees the all-clear") { b.db.sos().observeRecent(0).first().firstOrNull { it.senderId == a.id && it.cancelled } }
+        Unit
     }
 
     @Test
@@ -210,5 +212,6 @@ class MeshFlowTest {
         a.transport.reconnect()
         until(what = "re-authenticated") { a.engine.links.value.values.firstOrNull { it.authenticated } }
         until(what = "delivered after reconnect") { b.db.messages().get(id) }
+        Unit
     }
 }

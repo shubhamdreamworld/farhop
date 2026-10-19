@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +54,11 @@ class NearbyTransport(
     override val events: SharedFlow<TransportEvent> = _events
 
     init {
-        scope.launch { for (e in inbox) _events.emit(e) }
+        scope.launch {
+            // A SharedFlow drops values while nobody listens; wait for the engine before pumping.
+            _events.subscriptionCount.first { it > 0 }
+            for (e in inbox) _events.emit(e)
+        }
     }
 
     private val _endpoints = MutableStateFlow<Map<String, Endpoint>>(emptyMap())
