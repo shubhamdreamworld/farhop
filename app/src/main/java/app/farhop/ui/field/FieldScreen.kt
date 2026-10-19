@@ -77,7 +77,7 @@ fun FieldScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
         container.walkie.events.collect {
             notice = when (it) {
                 app.farhop.audio.WalkieController.Event.BUSY -> "Busy: someone is talking"
-                app.farhop.audio.WalkieController.Event.OUT_OF_RANGE -> if (walkie.channel == null) "Pick who to talk to on the Talk tab first" else "Nobody in range right now"
+                app.farhop.audio.WalkieController.Event.OUT_OF_RANGE -> if (walkie.channel == null) "Pick a friend on the Talk tab first" else "${walkie.channel?.name} is out of range"
                 app.farhop.audio.WalkieController.Event.NO_MIC -> "Allow the microphone to talk"
             }
         }
@@ -142,9 +142,10 @@ fun FieldScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
                 Text(if (talking) "TALKING" else if (receiving) "LISTENING" else notice ?: "HOLD TO TALK", fontSize = 28.sp, fontWeight = FontWeight.Black, color = if (talking) m.onSignal else MaterialTheme.colorScheme.onSurface, letterSpacing = 2.sp)
                 Text(
                     when {
-                        walkie.channel == null -> "Pick a channel on the Talk tab"
-                        walkie.endpoints.isEmpty() -> "Out of range · words go as text if possible"
-                        else -> "Live to ${walkie.endpoints.size}"
+                        walkie.channel == null -> "Pick a friend on the Talk tab first"
+                        walkie.endpoints.isEmpty() -> "${walkie.channel?.name} is out of range · words go as text if possible"
+                        walkie.channel?.isGroup == true -> "Live to ${walkie.endpoints.size} in ${walkie.channel?.name}"
+                        else -> "Live to ${walkie.channel?.name}"
                     },
                     style = MaterialTheme.typography.bodySmall, color = if (talking) m.onSignal.copy(alpha = 0.8f) else m.textMuted,
                 )

@@ -238,7 +238,10 @@ fun FarhopApp(container: AppContainer, openContactId: String?, onContactOpened: 
                 }
             }
         }
-        if (showBar) BottomBar(nav, state)
+        if (showBar) {
+            MeshOffBanner(state)
+            BottomBar(nav, state)
+        }
     }
     if (state.uiLocked) {
         Box(
@@ -262,6 +265,37 @@ fun restartFresh(context: android.content.Context) {
     android.os.Process.killProcess(android.os.Process.myPid())
 }
 
+/**
+ * One line above the tabs whenever the mesh is not running: the single most
+ * common reason "nothing works" is that Farhop is simply off. One tap fixes it.
+ */
+@Composable
+private fun MeshOffBanner(state: MeshUiState) {
+    if (state.running) return
+    val m = MaterialTheme.farhop
+    val context = LocalContext.current
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+        if (Permissions.meshGranted(context)) MeshService.start(context)
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(m.queued.copy(alpha = if (m.isDark) 0.16f else 0.22f))
+            .clickable { if (Permissions.meshGranted(context)) MeshService.start(context) else launcher.launch(Permissions.mesh().toTypedArray()) }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Farhop is off", style = MaterialTheme.typography.titleSmall, color = m.queued)
+            Text("Nobody can reach you until it's on.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+        }
+        Text("Turn on", style = MaterialTheme.typography.labelLarge, color = m.queued, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    }
+}
+
 private data class Tab(val route: Route, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
 @Composable
@@ -269,7 +303,7 @@ private fun BottomBar(nav: NavHostController, state: MeshUiState) {
     val tabs = remember {
         listOf(
             Tab(Route.Chats, "Chats", Icons.Outlined.ChatBubbleOutline, Icons.Rounded.ChatBubble),
-            Tab(Route.Nearby, "Nearby", Icons.Outlined.Radar, Icons.Rounded.Radar),
+            Tab(Route.Nearby, "People", Icons.Outlined.Radar, Icons.Rounded.Radar),
             Tab(Route.Talk, "Talk", Icons.Outlined.SettingsVoice, Icons.Rounded.SettingsVoice),
             Tab(Route.Field, "Field", Icons.Outlined.Emergency, Icons.Rounded.Emergency),
             Tab(Route.Settings, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),

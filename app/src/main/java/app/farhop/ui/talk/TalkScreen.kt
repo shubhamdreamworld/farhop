@@ -110,9 +110,18 @@ fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> 
         val linked = links.mapNotNull { it.nodeId }.toSet()
         contacts.filter { !it.blocked && it.mutual }.sortedWith(compareByDescending<app.farhop.data.db.ContactEntity> { it.nodeId in linked }.thenByDescending { it.lastSeenAt })
     }
+    // The person picked here is the walkie channel too, so the Field tab's big button and the
+    // volume key talk to the same friend. Groups chosen on the Walkie screen stay as they are.
+    val walkieState by container.walkie.state.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(entries) {
+    LaunchedEffect(entries, walkieState.channel?.key) {
+        val fromWalkie = walkieState.channel?.takeIf { !it.isGroup }?.memberIds?.firstOrNull()
+        if (fromWalkie != null && entries.any { it.nodeId == fromWalkie }) selected = fromWalkie
         if (selected == null || entries.none { it.nodeId == selected }) selected = entries.firstOrNull()?.nodeId
+    }
+    val pick: (String) -> Unit = { id ->
+        selected = id
+        scope.launch { container.walkie.setChannel(app.farhop.audio.WalkieController.channelKey(id)) }
     }
     var micOk by remember { mutableStateOf(Permissions.micGranted(context)) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { micOk = Permissions.micGranted(context) }
@@ -128,7 +137,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> 
     }
 
     Column(Modifier.fillMaxSize()) {
-        MeshHeader(title = "Talk", state = state, subtitle = "Half-duplex push-to-talk · encrypted per frame")
+        MeshHeader(title = "Talk", state = state, subtitle = "Pick a friend, hold the button, speak, let go")
 
         // The walkie face: big button, channels, hardware key. One tap away, always.
         val walkieOn by container.walkie.settings.collectAsStateWithLifecycle()
@@ -147,9 +156,9 @@ fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> 
             Icon(Icons.Rounded.Radio, contentDescription = null, tint = m.signal, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Open walkie", style = MaterialTheme.typography.titleMedium)
+                Text("Full-screen walkie", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (walkieOn.enabled) "Walkie mode is on · the volume key talks" else "Big button, channels, replay · turn on Walkie mode in Settings for the volume key",
+                    if (walkieOn.enabled) "Walkie mode is on · the volume key talks" else "Bigger button, groups, replay · the volume key can talk too (Settings → Voice)",
                     style = MaterialTheme.typography.bodySmall, color = m.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -160,7 +169,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> 
             EmptyState(
                 icon = Icons.Rounded.SettingsVoice,
                 title = "No friends to talk to yet",
-                body = "Add a friend first (Chats → +). Once you're both friends you can hold to talk when they're in range, and your words travel as a text message when they're not.",
+                body = "Add a friend first (Chats → +). Then hold the button to talk when they're in range; when they're not, your words go as a text message.",
                 modifier = Modifier.weight(1f),
             )
             return@Column
@@ -177,7 +186,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> 
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (isSel) m.signal.copy(alpha = 0.16f) else m.surface2)
                         .border(1.dp, if (isSel) m.signal else m.lineBright, RoundedCornerShape(999.dp))
-                        .clickable { selected = c.nodeId }
+                        .clickable { pick(c.nodeId) }
                         .heightIn(min = 48.dp)
                         .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,

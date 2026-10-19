@@ -73,7 +73,7 @@ fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onCreateGroup: (
                     val raw = when (val s = Qr.scan(context)) {
                         is Qr.ScanResult.Scanned -> s.text
                         Qr.ScanResult.Cancelled -> return@launch
-                        is Qr.ScanResult.Unavailable -> { Toast.makeText(context, "Scanning isn't available on this phone. Turn on Be discoverable on both phones and add each other from Nearby instead.", Toast.LENGTH_LONG).show(); return@launch }
+                        is Qr.ScanResult.Unavailable -> { Toast.makeText(context, "Scanning isn't available on this phone. Turn on \"Let new people find me\" on both phones and add each other from the People tab instead.", Toast.LENGTH_LONG).show(); return@launch }
                     }
                     Qr.decodeTrip(raw)?.let { pack ->
                         // A trip pack: configure channels, groups, stars and settings in one go.

@@ -3,11 +3,11 @@
 Do these in order on three phones with the same Farhop version. T = the tablet on USB (its log is being read), P1 and P2 = the other two. Expected results are in italics; if one fails, note the step number.
 
 ## 1. Link
-1. On all three: Settings → *Mesh on*; on P1 and P2 turn on **Be discoverable** (Nearby → Be discoverable). *Nearby on T shows P1 and P2 under "Linked" within 10 s.*
+1. On all three: Settings → *Mesh on*; on P1 and P2 turn on **Let new people find me** (People tab). *People on T shows P1 and P2 under "Connected now" within 10 s.*
 2. Field tab on T: *header says "2 in range".*
 
 ## 2. Friends
-3. On T, Nearby → P1 row → **Add friend**. *P1 gets a notification "Friend request" with Accept.*
+3. On T, People → P1 row → **Add friend**. *P1 gets a notification "Friend request" with Accept.*
 4. On P1 tap **Accept** on the notification. *T shows "You're now friends"; both Chats lists show each other without "Waiting".*
 5. Same with P2, but accept from P2's Chats list (Accept button on the request row).
 

@@ -137,16 +137,44 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                     Hairline()
                     LinkRow("Trip pack (one QR for the whole team)", "Channels, groups, who to star and field settings in one code to scan at the trailhead.") { onOpenTripPack() }
                     Hairline()
-                    LinkRow("How to use Farhop", "Seven short steps and what to do if something doesn't work.", onClick = onOpenHelp)
+                    LinkRow("How to use Farhop", "Nine short steps and what to do if something doesn't work.", onClick = onOpenHelp)
+                }
+            }
+
+            SectionLabel("Privacy", Modifier.padding(top = 12.dp))
+            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                Column {
+                    ToggleRow("Let new people find me", "Phones around you see your name and can send a friend request. Off: only friends recognise you.", s.discoverable) { vm.setDiscoverable(it) }
+                    Hairline()
+                    ToggleRow("Share my position with friends", "A sealed ping every few minutes, for the radar. Friends only, never a server.", s.shareLocation) { vm.setShareLocation(it) }
+                    Hairline()
+                    ToggleRow("Private notifications", "Show \"New message\" without the sender's name.", s.privateNotifications) { vm.setPrivateNotifications(it) }
+                    Hairline()
+                    ToggleRow("Block screenshots", "Farhop's screens cannot be captured or shown in the app switcher.", s.blockScreenshots) { vm.setBlockScreenshots(it) }
+                }
+            }
+
+            SectionLabel("Voice", Modifier.padding(top = 12.dp))
+            WalkieCard(container.walkie)
+            VoiceCard(vm, s.voiceTextLanguage)
+
+            SectionLabel("Field", Modifier.padding(top = 12.dp))
+            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                Column {
+                    ToggleRow("Night mode", "Black screen with red light: keeps your night vision. Also on the Field tab.", s.nightMode) { vm.setNightMode(it) }
+                    Hairline()
+                    ToggleRow("Listen for SOS calls", "Hear a distress call from any Farhop phone nearby and pass it on. Costs almost nothing.", s.sosListen) { vm.setSosListen(it) }
+                    Hairline()
+                    ToggleRow("Play voice notes from starred friends out loud", "Like a radio: a note from a starred friend plays the moment it arrives.", s.autoPlayNotes) { vm.setAutoPlayNotes(it) }
                 }
             }
 
             SectionLabel("Battery", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth()) {
                 Column {
-                    Text("Scanning policy", style = MaterialTheme.typography.titleSmall)
+                    Text("How hard to look for phones", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Scanning is what costs battery; advertising is nearly free. Auto scans continuously only while you're looking or charging, then in short bursts that stretch out when nobody is around.",
+                        "Auto looks all the time while you use Farhop or charge, and in short bursts otherwise. Reachable looks more often; Saver looks less.",
                         style = MaterialTheme.typography.bodySmall,
                         color = m.textMuted,
                     )
@@ -158,62 +186,17 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        buildString {
-                            append("Now: ${state.powerTier.name.lowercase()} · ")
-                            append(
-                                when {
-                                    state.schedule.advertiseOnly -> "advertising only"
-                                    state.schedule.continuous -> "scanning continuously"
-                                    else -> "${state.schedule.onMs / 1000}s scan / ${state.schedule.offMs / 1000}s rest"
-                                },
-                            )
+                        when {
+                            !state.running -> "Farhop is off"
+                            state.schedule.advertiseOnly -> "Right now: visible to others, not looking (battery low)"
+                            state.schedule.continuous -> "Right now: looking all the time"
+                            else -> "Right now: looking ${state.schedule.onMs / 1000} s every ${(state.schedule.onMs + state.schedule.offMs) / 1000} s"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = m.signal,
                     )
                 }
             }
-
-            SectionLabel("Mesh", Modifier.padding(top = 12.dp))
-            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                Column {
-                    ToggleRow("Carry messages for others", "Store and forward encrypted bundles you cannot read. Costs a little battery and storage.", s.relayEnabled) { vm.setRelay(it) }
-                    Hairline()
-                    ToggleRow("Keep mesh running", "Stay reachable after you leave the app (a quiet notification is shown).", s.meshAutoStart) { vm.setAutoStart(it) }
-                }
-            }
-
-            Row(
-                Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(top = 12.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionLabel("Advanced", Modifier.weight(1f))
-                Text(if (advanced) "Hide" else "Show", style = MaterialTheme.typography.labelMedium, color = m.signal)
-            }
-            if (advanced) GlassCard(Modifier.fillMaxWidth()) {
-                Column {
-                    app.farhop.ui.components.NetworkStatusLine(container.doctor)
-                    Spacer(Modifier.height(12.dp))
-                    Hairline()
-                    Spacer(Modifier.height(12.dp))
-                    SliderRow("Message lifetime", "${s.ttlHours} h", s.ttlHours.toFloat(), 1f..336f, 0) { vm.setTtlHours(it.toInt()) }
-                    Spacer(Modifier.height(10.dp))
-                    SliderRow("Max relay hops", if (s.maxHops == 0) "direct only" else "${s.maxHops}", s.maxHops.toFloat(), 0f..16f, 15) { vm.setMaxHops(it.toInt()) }
-                    Spacer(Modifier.height(10.dp))
-                    SliderRow("Relay storage", "${s.storageQuotaMb} MB · ${formatBytes(state.heldBytes)} used", s.storageQuotaMb.toFloat(), 8f..512f, 0) { vm.setQuotaMb(it.toInt()) }
-                    Spacer(Modifier.height(10.dp))
-                    SliderRow("Spray copies", if (s.sprayCopies == 1) "direct only" else "${s.sprayCopies} copies", s.sprayCopies.toFloat(), 1f..8f, 6) { vm.setSprayCopies(it.toInt()) }
-                    Text(
-                        "Binary spray-and-wait: each relay gets half of the remaining copies, so a message fans out to a few carriers instead of flooding every phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = m.textMuted,
-                    )
-                }
-            }
-
-            SectionLabel("Voice", Modifier.padding(top = 12.dp))
-            WalkieCard(container.walkie)
-            VoiceCard(vm, s.voiceTextLanguage)
 
             SectionLabel("Security", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
@@ -236,25 +219,43 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                 }
             }
 
-            SectionLabel("Privacy", Modifier.padding(top = 12.dp))
-            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                Column {
-                    ToggleRow("Discoverable to new people", "Let phones that are not contacts introduce themselves (you get a message request). Off: strangers only see random presence tags.", s.discoverable) { vm.setDiscoverable(it) }
-                    Hairline()
-                    ToggleRow("Private notifications", "Show \"New message\" without the sender's name.", s.privateNotifications) { vm.setPrivateNotifications(it) }
-                    Hairline()
-                    ToggleRow("Block screenshots", "Marks Farhop's screens as secure. Not a guarantee against a compromised phone.", s.blockScreenshots) { vm.setBlockScreenshots(it) }
-                    Hairline()
-                    ToggleRow("Night mode", "True-black screens with red light: keeps night vision and saves OLED battery. Also on the Field tab.", s.nightMode) { vm.setNightMode(it) }
-                    Hairline()
-                    ToggleRow("Share my position with friends", "A sealed ping every few minutes for the radar. Friends only, never strangers, never a server.", s.shareLocation) { vm.setShareLocation(it) }
-                    Hairline()
-                    ToggleRow("Auto-play voice notes from starred friends", "Radio mode: a note from a starred friend plays out loud the moment it arrives.", s.autoPlayNotes) { vm.setAutoPlayNotes(it) }
-                    Hairline()
-                    ToggleRow("Listen for SOS beacons", "Hear distress calls from any Farhop phone nearby and pass them on. Costs almost nothing.", s.sosListen) { vm.setSosListen(it) }
-                    if (app.farhop.transport.WifiAwareTransport.supported(context)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(top = 12.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel("Advanced", Modifier.weight(1f))
+                Text(if (advanced) "Hide" else "Show", style = MaterialTheme.typography.labelMedium, color = m.signal)
+            }
+            if (advanced) {
+                GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                    Column {
+                        ToggleRow("Keep running in the background", "Stay reachable after you leave the app (a quiet notification is shown).", s.meshAutoStart) { vm.setAutoStart(it) }
                         Hairline()
-                        ToggleRow("Fast Wi-Fi links (beta)", "Also use Wi-Fi Aware: direct Wi-Fi-speed links with no prompts and no hotspot, on phones that support it. Costs some battery.", s.fastWifi) { vm.setFastWifi(it) }
+                        ToggleRow("Carry messages for others", "Pass on sealed messages you cannot read. Costs a little battery and storage.", s.relayEnabled) { vm.setRelay(it) }
+                        if (app.farhop.transport.WifiAwareTransport.supported(context)) {
+                            Hairline()
+                            ToggleRow("Fast Wi-Fi links (beta)", "Also use Wi-Fi Aware for direct Wi-Fi-speed links, on phones that support it. Costs some battery.", s.fastWifi) { vm.setFastWifi(it) }
+                        }
+                    }
+                }
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        app.farhop.ui.components.NetworkStatusLine(container.doctor)
+                        Spacer(Modifier.height(12.dp))
+                        Hairline()
+                        Spacer(Modifier.height(12.dp))
+                        SliderRow("Message lifetime", "${s.ttlHours} h", s.ttlHours.toFloat(), 1f..336f, 0) { vm.setTtlHours(it.toInt()) }
+                        Spacer(Modifier.height(10.dp))
+                        SliderRow("Max relay hops", if (s.maxHops == 0) "direct only" else "${s.maxHops}", s.maxHops.toFloat(), 0f..16f, 15) { vm.setMaxHops(it.toInt()) }
+                        Spacer(Modifier.height(10.dp))
+                        SliderRow("Relay storage", "${s.storageQuotaMb} MB · ${formatBytes(state.heldBytes)} used", s.storageQuotaMb.toFloat(), 8f..512f, 0) { vm.setQuotaMb(it.toInt()) }
+                        Spacer(Modifier.height(10.dp))
+                        SliderRow("Spray copies", if (s.sprayCopies == 1) "direct only" else "${s.sprayCopies} copies", s.sprayCopies.toFloat(), 1f..8f, 6) { vm.setSprayCopies(it.toInt()) }
+                        Text(
+                            "Each relay gets half of the remaining copies, so a message fans out to a few carriers instead of flooding every phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = m.textMuted,
+                        )
                     }
                 }
             }

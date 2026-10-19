@@ -233,7 +233,7 @@ fun NetworkStatusLine(doctor: NetworkDoctor) {
             Text(text, style = MaterialTheme.typography.titleSmall, color = color)
             Text(
                 if (problems.isEmpty()) "Bluetooth, permissions and the Nearby radio all look fine. The connection doctor restarts the radio by itself if it stalls."
-                else problems.joinToString(" · ") { it.title } + ". See the Nearby screen to fix.",
+                else problems.joinToString(" · ") { it.title } + ". See the People tab to fix.",
                 style = MaterialTheme.typography.bodySmall,
                 color = m.textMuted,
             )

@@ -180,7 +180,7 @@ private fun KeysStep(identity: LocalIdentity?, onNext: () -> Unit) {
         Text("Your keys live\nonly on this phone.", style = MaterialTheme.typography.displayMedium)
         Gap(12.dp)
         Text(
-            "Farhop just generated a signing key and an encryption key for you. Messages are sealed for one recipient; relays in between can carry them but never read them.",
+            "Farhop just made your keys. Every message is locked so only the friend it's for can open it; phones that carry it along cannot read it.",
             style = MaterialTheme.typography.bodyLarge,
             color = m.textMuted,
         )
@@ -196,7 +196,7 @@ private fun KeysStep(identity: LocalIdentity?, onNext: () -> Unit) {
                 )
                 Gap(12.dp)
                 Text(
-                    "When you meet someone, compare fingerprints or scan each other's code once. After that, a key change will be flagged.",
+                    "Scan a friend's code once when you meet and Farhop will warn you if their keys ever change.",
                     style = MaterialTheme.typography.bodySmall,
                     color = m.textMuted,
                 )

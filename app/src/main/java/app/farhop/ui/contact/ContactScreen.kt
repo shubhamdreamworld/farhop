@@ -203,7 +203,7 @@ fun ContactScreen(
                         ManageRow(
                             Icons.Rounded.Block,
                             if (c.blocked) "Unblock" else "Block",
-                            if (c.blocked) "They can link and message you again." else "Disconnects now, hides the chat, drops anything they send. Unblock later from Nearby → Known.",
+                            if (c.blocked) "They can link and message you again." else "Disconnects now, hides the chat, drops anything they send. Unblock later from People → Out of range.",
                             m.danger,
                         ) { confirmBlock = true }
                         Hairline()

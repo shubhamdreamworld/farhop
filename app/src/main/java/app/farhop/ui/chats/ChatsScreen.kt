@@ -150,40 +150,18 @@ fun ChatsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     buildString {
-                                        if (state.ownQueued > 0) append("${state.ownQueued} of yours waiting")
+                                        if (state.ownQueued > 0) append(if (state.ownQueued == 1) "1 message waiting to be delivered" else "${state.ownQueued} messages waiting to be delivered")
                                         if (state.ownQueued > 0 && state.carried > 0) append(" · ")
-                                        if (state.carried > 0) append("carrying ${state.carried} for others")
+                                        if (state.carried > 0) append("carrying ${state.carried} for other people")
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                 )
-                                Text("Store-and-forward · ${formatBytes(state.heldBytes)} held", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                                Text("They go out as soon as a phone that can take them comes in range · ${formatBytes(state.heldBytes)}", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
                             }
                         }
                     }
                 }
             }
-
-            // Ephemeral channels: shared rooms that vanish on a timer.
-            item(key = "ch-label") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel("Channels")
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { showJoinChannel = true }) { Text("+ Join", color = m.signal, fontWeight = FontWeight.SemiBold) }
-                }
-            }
-            if (channels.isEmpty()) item(key = "ch-empty") { Text("Rooms for a trip or an event: everyone with the name and passphrase is in.", style = MaterialTheme.typography.bodySmall, color = m.textFaint, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) }
-            items(channels, key = { "ch-" + it.id }) { ch ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenChannel(ch.id) }.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(44.dp).clip(CircleShape).background(app.farhop.ui.components.avatarColor(ch.hue, m.isDark)), contentAlignment = Alignment.Center) { Text("#", style = MaterialTheme.typography.titleMedium, color = OnAccentInk, fontWeight = FontWeight.Bold) }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(ch.name, style = MaterialTheme.typography.titleMedium)
-                        val left = ch.expiresAt - System.currentTimeMillis()
-                        Text(if (left > 3_600_000) "Vanishes in ${left / 3_600_000} h" else "Vanishes in ${(left / 60_000).coerceAtLeast(1)} min", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
-                    }
-                }
-            }
-            item(key = "ch-gap") { Spacer(Modifier.height(8.dp)) }
 
             val requests = conversations.filter { it.pendingMine && !it.blocked }
             if (requests.isNotEmpty()) {
@@ -221,6 +199,27 @@ fun ChatsScreen(
                 if (requests.isNotEmpty()) item(key = "chats-label") { SectionLabel("Chats") }
                 items(rest, key = { (if (it.isGroup) "g-" else "c-") + it.id }) { c ->
                     ConversationRow(c, live = c.id in liveIds, onClick = { if (c.isGroup) onOpenGroup(c.id) else onOpenChat(c.id) })
+                }
+            }
+
+            // Rooms: shared chats that vanish on a timer. Below the people, because people come first.
+            item(key = "ch-label") {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel("Rooms")
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showJoinChannel = true }) { Text("+ Join a room", color = m.signal, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            if (channels.isEmpty()) item(key = "ch-empty") { Text("A room is a group chat for a trip or an event. Anyone with its name and passphrase can join; it deletes itself when the time is up.", style = MaterialTheme.typography.bodySmall, color = m.textFaint, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) }
+            items(channels, key = { "ch-" + it.id }) { ch ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenChannel(ch.id) }.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(app.farhop.ui.components.avatarColor(ch.hue, m.isDark)), contentAlignment = Alignment.Center) { Text("#", style = MaterialTheme.typography.titleMedium, color = OnAccentInk, fontWeight = FontWeight.Bold) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(ch.name, style = MaterialTheme.typography.titleMedium)
+                        val left = ch.expiresAt - System.currentTimeMillis()
+                        Text(if (left > 3_600_000) "Closes in ${left / 3_600_000} h" else "Closes in ${(left / 60_000).coerceAtLeast(1)} min", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    }
                 }
             }
         }

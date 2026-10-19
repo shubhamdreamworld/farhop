@@ -102,12 +102,13 @@ fun NearbyScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             MeshHeader(
-                title = "Nearby",
+                title = "People",
                 state = state,
                 subtitle = when {
-                    !state.running -> "Turn the mesh on to find phones around you"
-                    state.authenticatedLinks.isEmpty() && state.discovering == 0 -> "Listening on Bluetooth and Wi-Fi"
-                    else -> "${state.authenticatedLinks.size} linked · ${state.discovering} connecting"
+                    !state.running -> "Farhop is off · tap the capsule to turn it on"
+                    state.authenticatedLinks.isEmpty() && state.discovering == 0 -> "Looking for phones around you"
+                    state.discovering > 0 -> "${state.authenticatedLinks.size} connected · ${state.discovering} connecting"
+                    else -> "${state.authenticatedLinks.size} connected"
                 },
                 trailing = {
                     Box(
@@ -138,45 +139,32 @@ fun NearbyScreen(
                     Radar(state, byNode, Modifier.fillMaxWidth().height(300.dp).padding(bottom = 8.dp), onOpenChat = onOpenChat, onOpenContact = onOpenContact)
                 }
 
-                // Privacy posture: by default strangers see only random presence tags.
+                // One switch, one sentence: can new people see my name?
                 item(key = "posture") {
-                    GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp)) {
+                    GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp), accent = if (state.settings.discoverable) m.signal else null) {
                         Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    if (state.settings.discoverable) "Discoverable to new people" else "Invisible to strangers",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    if (state.settings.discoverable) "Nearby phones can introduce themselves; you'll get a message request."
-                                    else "Only people whose code you've scanned (or who scanned yours) can recognise you. Others just see random tags — and can still carry your sealed messages.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = m.textMuted,
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    when {
-                                        !state.running -> "Mesh off"
-                                        state.schedule.advertiseOnly -> "Battery ${state.powerTier.name.lowercase()}: advertising only, not scanning"
-                                        state.schedule.continuous -> "Scanning continuously (${state.powerTier.name.lowercase()})"
-                                        state.scanning -> "Scanning · ${state.powerTier.name.lowercase()} cycle ${state.schedule.onMs / 1000}s on / ${state.schedule.offMs / 1000}s off"
-                                        else -> "Resting between scans · ${state.powerTier.name.lowercase()} cycle ${state.schedule.onMs / 1000}s on / ${state.schedule.offMs / 1000}s off"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (state.scanning) m.signal else m.textFaint,
+                            Row(Modifier.clickable { vm.setDiscoverable(!state.settings.discoverable) }, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Let new people find me", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        if (state.settings.discoverable) "Phones around you see your name and can send you a friend request."
+                                        else "Off: only friends recognise you. To add someone new, turn this on or scan their code.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = m.textMuted,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                androidx.compose.material3.Switch(
+                                    checked = state.settings.discoverable,
+                                    onCheckedChange = { vm.setDiscoverable(it) },
+                                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = m.signal, checkedThumbColor = m.onSignal, uncheckedTrackColor = m.surface4, uncheckedThumbColor = m.textMuted, uncheckedBorderColor = m.line),
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            androidx.compose.material3.TextButton(onClick = { vm.setDiscoverable(!state.settings.discoverable) }) {
-                                Text(if (state.settings.discoverable) "Go invisible" else "Be discoverable", color = m.signal)
+                            if (state.running && !state.schedule.continuous) {
+                                androidx.compose.material3.TextButton(onClick = { vm.boost() }, contentPadding = PaddingValues(0.dp)) {
+                                    Text("Waiting for someone? Search harder for 10 min", color = m.signal)
+                                }
                             }
-                        }
-                        if (state.running && !state.schedule.continuous) {
-                            androidx.compose.material3.TextButton(onClick = { vm.boost() }, contentPadding = PaddingValues(0.dp)) {
-                                Text("Scan continuously for 10 min", color = m.signal)
-                            }
-                        }
                         }
                     }
                 }
@@ -188,18 +176,18 @@ fun NearbyScreen(
                         GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp), padding = PaddingValues(14.dp), tone = m.queued.copy(alpha = if (m.isDark) 0.12f else 0.18f), accent = m.queued) {
                             Column {
                                 Text(
-                                    if (hidden == 1) "1 Farhop phone is nearby but hidden" else "$hidden Farhop phones are nearby but hidden",
+                                    if (hidden == 1) "1 Farhop phone is next to you but hidden" else "$hidden Farhop phones are next to you but hidden",
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Text(
-                                    if (state.settings.discoverable) "You're discoverable; they aren't. Ask them to tap Be discoverable on their Nearby screen, or scan each other's codes."
-                                    else "You're carrying each other's sealed messages, but neither phone shows a name. Turn on Be discoverable on both phones to see each other and send a friend request — or scan each other's codes.",
+                                    if (state.settings.discoverable) "Ask them to turn on \"Let new people find me\" on their People tab, or scan each other's codes."
+                                    else "Turn on \"Let new people find me\" on both phones, or scan each other's codes.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = m.textMuted,
                                 )
                                 if (!state.settings.discoverable) {
                                     androidx.compose.material3.TextButton(onClick = { vm.setDiscoverable(true) }, contentPadding = PaddingValues(0.dp)) {
-                                        Text("Be discoverable now", color = m.signal, fontWeight = FontWeight.SemiBold)
+                                        Text("Turn it on now", color = m.signal, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -209,7 +197,7 @@ fun NearbyScreen(
 
                 val linked = state.authenticatedLinks
                 if (linked.isNotEmpty()) {
-                    item(key = "linked-label") { SectionLabel("Linked") }
+                    item(key = "linked-label") { SectionLabel("Connected now") }
                     items(linked, key = { it.endpointId }) { link ->
                         val c = link.nodeId?.let { byNode[it] }
                         PeerRow(
@@ -219,13 +207,12 @@ fun NearbyScreen(
                             live = true,
                             detail = buildString {
                                 when {
-                                    c?.mutual == true -> append("Friend · linked")
-                                    c?.consentTheirs == true -> append("Wants to be friends")
-                                    c?.consentMine == true -> append("Request sent · linked")
-                                    else -> append("Linked · not friends yet")
+                                    c?.mutual == true -> append("Friend · in range")
+                                    c?.consentTheirs == true -> append("Wants to be your friend")
+                                    c?.consentMine == true -> append("Friend request sent · waiting for them")
+                                    else -> append("In range · not a friend yet")
                                 }
                                 if (!c?.status.isNullOrBlank()) append(" · ${c?.status}")
-                                if (link.bundlesSent + link.bundlesReceived > 0) append(" · ↑${link.bundlesSent} ↓${link.bundlesReceived}")
                             },
                             onClick = { link.nodeId?.let { if (c?.mutual == true) onOpenChat(it) else onOpenContact(it) } },
                             onLong = { link.nodeId?.let(onOpenContact) },
@@ -241,14 +228,14 @@ fun NearbyScreen(
 
                 val anon = state.anonymousLinks
                 if (anon.isNotEmpty()) {
-                    item(key = "anon-label") { SectionLabel("Relay-only links") }
+                    item(key = "anon-label") { SectionLabel("Hidden phones nearby") }
                     items(anon, key = { "anon-" + it.endpointId }) { link ->
                         PeerRow(
-                            name = "Anonymous Farhop phone",
+                            name = "Hidden Farhop phone",
                             hue = 40f,
                             verified = false,
                             live = true,
-                            detail = "Neither side revealed identity · carrying sealed bundles · ↑${link.bundlesSent} ↓${link.bundlesReceived}",
+                            detail = "No name shown either way · it still carries sealed messages for you",
                             onClick = {},
                             onLong = {},
                         )
@@ -257,7 +244,7 @@ fun NearbyScreen(
 
                 val connecting = state.endpoints.values.filter { it.id !in state.links || state.links[it.id]?.let { l -> !l.authenticated && !l.anonymous } == true }
                 if (connecting.isNotEmpty()) {
-                    item(key = "connecting-label") { SectionLabel("Connecting") }
+                    item(key = "connecting-label") { SectionLabel("Connecting…") }
                     items(connecting, key = { "ep-" + it.id }) { ep ->
                         PeerRow(
                             name = "Farhop phone",
@@ -265,9 +252,9 @@ fun NearbyScreen(
                             verified = false,
                             live = false,
                             detail = when (ep.state) {
-                                LinkState.FOUND -> "Found · requesting link"
-                                LinkState.CONNECTING -> "Linking…"
-                                LinkState.CONNECTED -> "Authenticating…"
+                                LinkState.FOUND -> "Found · connecting"
+                                LinkState.CONNECTING -> "Connecting…"
+                                LinkState.CONNECTED -> "Checking who it is…"
                             },
                             onClick = {},
                             onLong = {},
@@ -277,7 +264,7 @@ fun NearbyScreen(
 
                 val known = contacts.filter { c -> linked.none { it.nodeId == c.nodeId } }
                 if (known.isNotEmpty()) {
-                    item(key = "known-label") { SectionLabel("Known · out of range") }
+                    item(key = "known-label") { SectionLabel("Out of range") }
                     items(known, key = { "c-" + it.nodeId }) { c ->
                         PeerRow(
                             name = c.name + "  " + app.farhop.identity.NodeId.handleOfHex(c.nodeId),
@@ -288,9 +275,9 @@ fun NearbyScreen(
                                 when {
                                     c.blocked -> append("Blocked")
                                     c.mutual -> append("Friend")
-                                    c.consentTheirs -> append("Wants to be friends")
-                                    c.consentMine -> append("Request sent")
-                                    else -> append("Not friends")
+                                    c.consentTheirs -> append("Wants to be your friend")
+                                    c.consentMine -> append("Friend request sent")
+                                    else -> append("Not a friend yet")
                                 }
                                 append(" · last seen ${formatRelative(c.lastSeenAt)}")
                             },
@@ -304,9 +291,9 @@ fun NearbyScreen(
                     item(key = "empty") {
                         EmptyState(
                             icon = Icons.Rounded.Radar,
-                            title = if (state.running) "Nobody here yet" else "Mesh is off",
-                            body = if (state.running) "Open Farhop on another phone within Bluetooth or Wi-Fi range. Phones link and authenticate automatically; verify in person with the QR code when you can."
-                            else "Tap the status capsule above to start listening.",
+                            title = if (state.running) "Nobody here yet" else "Farhop is off",
+                            body = if (state.running) "Open Farhop on another phone within about 30 m. Phones find each other by themselves; then tap Add friend."
+                            else "Tap Turn on below to start looking for phones.",
                         )
                     }
                 }
