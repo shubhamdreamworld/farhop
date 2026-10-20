@@ -397,8 +397,8 @@ private fun LinkBars(bars: Int, accent: Color) {
 @Composable
 private fun ChannelSheet(container: AppContainer, state: MeshUiState, current: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val m = MaterialTheme.farhop
-    val friends by container.messages.friends().collectAsStateWithLifecycle(initialValue = emptyList())
-    val groups by container.db.groups().observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    val friends by remember() { container.messages.friends() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val groups by remember { container.db.groups().observeAll() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val linked = remember(state.links) { state.authenticatedLinks.filter { it.friend }.mapNotNull { it.nodeId }.toSet() }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = m.surface2, dragHandle = { SheetHandle() }) {
         LazyColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {

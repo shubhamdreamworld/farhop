@@ -35,7 +35,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class AppContainer(context: Context) {
     private val app = context.applicationContext
 
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * Everything long-lived runs here. A bug in one background task must not take the whole app
+     * down: a crash kills the process, the keys go with it, and the mesh stays off until the
+     * passcode is entered again. Log it and keep the mesh up.
+     */
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> MeshLog.e("background task failed", e) },
+    )
 
     /** True while the activity is started; feeds the power policy and the auto-lock. */
     val appForeground = MutableStateFlow(false)

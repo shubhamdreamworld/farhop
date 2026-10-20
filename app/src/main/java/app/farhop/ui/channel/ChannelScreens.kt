@@ -102,7 +102,7 @@ fun JoinChannelSheet(container: AppContainer, onJoined: (String) -> Unit, onDism
                 TextButton(onClick = {
                     scope.launch {
                         val id = container.messages.joinChannel(name, pass, hours * 60L * 60 * 1000)
-                        if (id == null) error = "Give it a name and a passphrase of at least 4 characters." else onJoined(id)
+                        if (id == null) error = "Give it a name and a passphrase of at least 4 characters." else app.farhop.ui.onMain { onJoined(id) }
                     }
                 }) { Text("Join", color = m.signal, fontWeight = FontWeight.SemiBold) }
             }
@@ -116,9 +116,9 @@ fun JoinChannelSheet(container: AppContainer, onJoined: (String) -> Unit, onDism
 fun ChannelScreen(container: AppContainer, state: MeshUiState, channelId: String, onBack: () -> Unit) {
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
-    val channel by container.messages.channel(channelId).collectAsStateWithLifecycle(initialValue = null)
-    val messages by container.messages.channelMessages(channelId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
+    val channel by remember(channelId) { container.messages.channel(channelId) }.collectAsStateWithLifecycle(initialValue = null)
+    val messages by remember(channelId) { container.messages.channelMessages(channelId) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val contacts by remember() { container.messages.contacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val names = remember(contacts) { contacts.associate { it.nodeId to it.name } }
     val listState = rememberLazyListState()
     var draft by rememberSaveable { mutableStateOf("") }
@@ -172,7 +172,7 @@ fun ChannelScreen(container: AppContainer, state: MeshUiState, channelId: String
             onDismissRequest = { confirmLeave = false },
             title = { Text("Leave ${channel?.name ?: "this channel"}?") },
             text = { Text("The room and its messages are removed from this phone. You can join again with the same name and passphrase while it lives.") },
-            confirmButton = { TextButton(onClick = { confirmLeave = false; scope.launch { container.messages.leaveChannel(channelId); onBack() } }) { Text("Leave", color = m.danger) } },
+            confirmButton = { TextButton(onClick = { confirmLeave = false; scope.launch { container.messages.leaveChannel(channelId); app.farhop.ui.onMain(onBack) } }) { Text("Leave", color = m.danger) } },
             dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Stay") } },
         )
     }

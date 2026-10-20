@@ -289,9 +289,12 @@ object NetworkHealth {
 
     /**
      * Counts link failures over a sliding window; "flapping" means phones are
-     * being found but links never come up.
+     * being found but links never come up. Three, not six: in the field Nearby's
+     * Bluetooth got stuck returning I/O errors (8012) until a radio restart, and
+     * waiting for six failures cost about 40 s of first contact. A restart keeps
+     * existing links, and any success in the window still holds it off.
      */
-    class FlapDetector(private val windowMs: Long = 120_000, private val threshold: Int = 6) {
+    class FlapDetector(private val windowMs: Long = 120_000, private val threshold: Int = 3) {
         private val failures = ArrayDeque<Long>()
         private var lastSuccess = 0L
 

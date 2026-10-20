@@ -39,7 +39,11 @@ import kotlinx.coroutines.launch
  */
 class MeshService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Same rule as the container's scope: a failing collector is logged, never fatal to the service. */
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> app.farhop.util.MeshLog.e("service task failed", e) },
+    )
     private var receiverRegistered = false
     private var started = false
 
@@ -96,12 +100,15 @@ class MeshService : Service() {
         if (started) return START_STICKY // already running: a repeated start() must not stack collectors
         val container = MeshApp.container(this)
         if (!container.vault.isUnlocked) {
-            // After a reboot the keys are gone until the passcode is entered; nothing to run yet.
+            // The system restarted us after killing the process: the keys are gone until the passcode
+            // is entered, so nothing can run. Say so, or the phone looks reachable while it is not.
+            notifyOffUntilUnlocked(this)
             stopSelf()
             return START_NOT_STICKY
         }
         started = true
         startForegroundCompat(buildServiceNotification())
+        clearOffNotice(this)
         registerPowerInputs(container)
         container.doctor.start()
         container.engine.start()
@@ -321,5 +328,34 @@ class MeshService : Service() {
         fun boost(context: Context) {
             context.startService(Intent(context, MeshService::class.java).setAction(ACTION_BOOST))
         }
+
+        private const val OFF_NOTIF_ID = 1002
+
+        /**
+         * After a reboot, or after Android killed the process in the background, the mesh cannot
+         * restart by itself: its keys need the passcode. For anyone who asked to stay reachable,
+         * a loud notification says so instead of leaving them silently offline.
+         */
+        fun notifyOffUntilUnlocked(context: Context) {
+            val s = runCatching { kotlinx.coroutines.runBlocking { MeshApp.container(context).settings.current() } }.getOrNull() ?: return
+            if (!s.onboarded || !s.meshAutoStart) return
+            if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+            val open = PendingIntent.getActivity(context, 4, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = NotificationCompat.Builder(context, MeshApp.CHANNEL_MESSAGES)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setContentTitle("Farhop is off")
+                .setContentText("Nobody can reach you. Tap and enter your passcode to reconnect.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            NotificationManagerCompat.from(context).notify(OFF_NOTIF_ID, n)
+        }
+
+        /** Unlocked and running again: the warning is no longer true. */
+        fun clearOffNotice(context: Context) = NotificationManagerCompat.from(context).cancel(OFF_NOTIF_ID)
     }
 }

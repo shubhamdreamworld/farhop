@@ -64,7 +64,7 @@ import kotlinx.coroutines.launch
 fun TripPackScreen(container: AppContainer, state: MeshUiState, onBack: () -> Unit) {
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
-    val friends by container.messages.friends().collectAsStateWithLifecycle(initialValue = emptyList())
+    val friends by remember() { container.messages.friends() }.collectAsStateWithLifecycle(initialValue = emptyList())
     var name by remember { mutableStateOf("") }
     val channels = remember { mutableStateListOf(Triple("basecamp", "", 72)) }
     var groups by remember { mutableStateOf<List<TripPack.Group>>(emptyList()) }

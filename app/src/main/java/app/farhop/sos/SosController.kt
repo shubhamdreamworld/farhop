@@ -72,13 +72,24 @@ class SosController(
         repeatJob?.cancel()
         repeatJob = scope.launch {
             var sends = 0
-            while (sends < MAX_SENDS) {
-                val fix = runCatching { locator.current(FIX_TIMEOUT_MS) }.getOrNull()
+            suspend fun shout(fix: Locator.Fix?) {
                 val body = SosBody(fix?.lat, fix?.lon, fix?.accuracyM, battery(), _active.value?.note, System.currentTimeMillis())
                 runCatching { engine.sendSos(body) }.onFailure { MeshLog.w("sos send failed", it) }
-                beacon.advertise(beacon.encode(myId6(), cancel = false, hops = 0, battery = body.battery, lat = body.lat, lon = body.lon, ttlMin = 60))
+                // The air beacon is a bonus; nothing about it may stop the mesh call from repeating.
+                runCatching { beacon.advertise(beacon.encode(myId6(), cancel = false, hops = 0, battery = body.battery, lat = body.lat, lon = body.lon, ttlMin = 60)) }
+                    .onFailure { MeshLog.w("sos beacon failed", it) }
                 sends++
-                _active.value = _active.value?.copy(lastSentAt = System.currentTimeMillis(), sends = sends, lastFix = fix)
+                _active.value = _active.value?.copy(lastSentAt = System.currentTimeMillis(), sends = sends, lastFix = fix ?: _active.value?.lastFix)
+            }
+            // The first call goes out at once, with the last known position: a satellite fix can take
+            // 20 s or never come in a gully. The moment a fresh fix arrives, the call goes again with it.
+            val quick = runCatching { locator.lastKnown() }.getOrNull()
+            shout(quick)
+            val fresh = runCatching { locator.current(FIX_TIMEOUT_MS) }.getOrNull()
+            if (fresh != null && !fresh.stale) shout(fresh)
+            delay(REPEAT_MS)
+            while (sends < MAX_SENDS) {
+                shout(runCatching { locator.current(FIX_TIMEOUT_MS) }.getOrNull())
                 delay(REPEAT_MS)
             }
             stop(sendAllClear = false)
@@ -96,7 +107,7 @@ class SosController(
         scope.launch {
             if (sendAllClear && wasActive) {
                 runCatching { engine.sendSos(SosBody(at = System.currentTimeMillis(), battery = battery(), cancel = true)) }
-                beacon.advertise(beacon.encode(myId6(), cancel = true, hops = 0, battery = battery(), lat = null, lon = null, ttlMin = 2))
+                runCatching { beacon.advertise(beacon.encode(myId6(), cancel = true, hops = 0, battery = battery(), lat = null, lon = null, ttlMin = 2)) }.onFailure { MeshLog.w("sos all-clear beacon failed", it) }
                 delay(ALL_CLEAR_MS)
             }
             beacon.stopAdvertising()
@@ -120,7 +131,7 @@ class SosController(
         if (_active.value == null && h.hops < 3 && settings.current().sosListen) {
             relayJob?.cancel()
             relayJob = scope.launch {
-                beacon.advertise(beacon.encode(h.id.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), cancel = false, hops = h.hops + 1, battery = h.battery, lat = h.lat, lon = h.lon, ttlMin = 5))
+                runCatching { beacon.advertise(beacon.encode(h.id.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), cancel = false, hops = h.hops + 1, battery = h.battery, lat = h.lat, lon = h.lon, ttlMin = 5)) }.onFailure { MeshLog.w("sos relay beacon failed", it) }
                 delay(RELAY_MS)
                 if (_active.value == null) beacon.stopAdvertising()
             }
@@ -129,7 +140,8 @@ class SosController(
 
     companion object {
         private const val REPEAT_MS = 10L * 60 * 1000
-        private const val MAX_SENDS = 6
+        /** Six rounds ten minutes apart, plus the extra call when the first fresh fix arrives. */
+        private const val MAX_SENDS = 7
         private const val FIX_TIMEOUT_MS = 20_000L
         private const val ALL_CLEAR_MS = 2L * 60 * 1000
         private const val RELAY_MS = 5L * 60 * 1000

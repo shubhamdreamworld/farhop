@@ -313,6 +313,9 @@ interface BundleDao {
     @Query("SELECT id FROM bundles WHERE state = 0")
     suspend fun heldIds(): List<String>
 
+    @Query("SELECT id FROM bundles WHERE state = 0 AND receivedAt >= :since")
+    suspend fun heldIdsSince(since: Long): List<String>
+
     @Query("SELECT id FROM bundles WHERE state = 1")
     suspend fun deliveredIds(): List<String>
 
@@ -386,6 +389,14 @@ interface HandoffDao {
 
     @Query("DELETE FROM handoffs WHERE at < :olderThan")
     suspend fun purge(olderThan: Long): Int
+
+    /**
+     * Hand-offs to [peerId] itself, made on a link that has since dropped, for bundles still
+     * waiting for its receipt. The radio said "sent", but nothing proves the peer took them (a
+     * half-finished handshake on its side discards them), so they must be offered again.
+     */
+    @Query("DELETE FROM handoffs WHERE peerId = :peerId AND toDestination = 1 AND at >= :since AND bundleId IN (SELECT id FROM bundles WHERE state = 0)")
+    suspend fun forgetUnconfirmed(peerId: String, since: Long): Int
 }
 
 @Dao

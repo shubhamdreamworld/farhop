@@ -90,7 +90,7 @@ fun NearbyScreen(
     onOpenChat: (String) -> Unit,
     onOpenContact: (String) -> Unit,
 ) {
-    val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
+    val contacts by remember() { container.messages.contacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

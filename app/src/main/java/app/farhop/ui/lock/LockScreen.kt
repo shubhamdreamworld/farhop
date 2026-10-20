@@ -127,7 +127,7 @@ fun LockScreen(vm: MeshViewModel, onWiped: () -> Unit) {
             onDismissRequest = { confirmErase = false },
             title = { Text("Erase Farhop?") },
             text = { Text("There is no way to recover a forgotten passcode — that is the point of it. Erasing deletes your identity, friends and messages on this phone. Farhop will open like a fresh install.") },
-            confirmButton = { TextButton(onClick = { confirmErase = false; scope.launch { vm.eraseEverything(); onWiped() } }) { Text("Erase everything", color = m.danger) } },
+            confirmButton = { TextButton(onClick = { confirmErase = false; scope.launch { vm.eraseEverything(); app.farhop.ui.onMain(onWiped) } }) { Text("Erase everything", color = m.danger) } },
             dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } },
         )
     }

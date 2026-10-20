@@ -32,7 +32,8 @@ class LoopbackTransport private constructor(private val scope: CoroutineScope, p
     override val discovering: StateFlow<Boolean> = _discovering
 
     lateinit var peer: LoopbackTransport
-    private val ids = AtomicLong(1)
+    /** Negative and positive, like Nearby's random payload ids: a "< 0 means failed" check must never come back. */
+    private val ids = AtomicLong(-50)
     @Volatile var connected = false
     /** Return true to drop a frame on the way to the peer. */
     @Volatile var drop: (ByteArray) -> Boolean = { false }
@@ -72,10 +73,16 @@ class LoopbackTransport private constructor(private val scope: CoroutineScope, p
     }
     fun reconnect() = tryConnect()
 
-    override fun disconnect(endpointId: String) { breakLink() }
+    /** When set, a disconnect the engine asks for is followed by a reconnect, as two phones still in range would. */
+    @Volatile var reconnectAfterDisconnectMs: Long? = null
+
+    override fun disconnect(endpointId: String) {
+        breakLink()
+        reconnectAfterDisconnectMs?.let { ms -> scope.launch { kotlinx.coroutines.delay(ms); tryConnect() } }
+    }
 
     override fun send(endpointId: String, bytes: ByteArray): Long {
-        if (!connected || endpointId != peerId) return -1
+        if (!connected || endpointId != peerId) return Transport.NOT_SENT
         val id = ids.getAndIncrement()
         sentFrames++
         if (drop(bytes)) { droppedFrames++; inbox.trySend(TransportEvent.Sent(peerId, id)); return id } // the radio thinks it went

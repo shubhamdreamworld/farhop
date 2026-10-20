@@ -61,7 +61,7 @@ fun SosScreen(container: AppContainer, onBack: () -> Unit, onOpenRadar: () -> Un
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val active by container.sos.active.collectAsStateWithLifecycle()
-    val events by container.messages.sosEvents().collectAsStateWithLifecycle(initialValue = emptyList())
+    val events by remember() { container.messages.sosEvents() }.collectAsStateWithLifecycle(initialValue = emptyList())
     var note by remember { mutableStateOf("") }
     var here by remember { mutableStateOf<Locator.Fix?>(null) }
     var pendingNote by remember { mutableStateOf<String?>(null) }

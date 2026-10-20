@@ -57,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,7 +81,9 @@ import kotlin.math.sin
 /**
  * Zero-data compass radar: where friends are, as a bearing and distance
  * from GPS and the magnetometer. "Alex · 340 m · ahead, to your right".
- * Friends appear only if they chose to share their position or dropped a pin.
+ * Friends who shared a position or dropped a pin appear at their bearing and distance
+ * (round the rim while this phone has no fix); anyone linked by radio right now appears
+ * close in, direction unknown, because radio range itself says they are near.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +91,8 @@ fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val waypoints by container.messages.waypoints().collectAsStateWithLifecycle(initialValue = emptyList())
-    val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
+    val waypoints by remember() { container.messages.waypoints() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val contacts by remember() { container.messages.contacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
     var here by remember { mutableStateOf<Locator.Fix?>(null) }
     var heading by remember { mutableFloatStateOf(0f) }
     var showPin by remember { mutableStateOf(false) }
@@ -134,6 +137,12 @@ fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
             RadarRow(w, names[w.contactId] ?: if (w.contactId.startsWith("ble:")) "Nearby phone" else "Unknown", dist, brg)
         }.sortedBy { it.distanceM ?: Double.MAX_VALUE }
     }
+    // Linked by radio right now: close by (radio range) even if they never shared a position.
+    val closeBy = remember(state.authenticatedLinks, rows, names) {
+        val placed = rows.filter { it.w.slot == "live" }.map { it.w.contactId }.toSet()
+        state.authenticatedLinks.mapNotNull { l -> l.nodeId?.takeIf { it !in placed }?.let { it to (names[it] ?: l.peerName ?: "Nearby phone") } }.distinctBy { it.first }
+    }
+    val hiddenInRange = state.anonymousLinks.size
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -151,7 +160,7 @@ fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)).background(m.surface2).border(1.dp, m.lineBright, RoundedCornerShape(28.dp))) {
-                    Dial(heading, rows, m.signal, m.queued, m.danger, m.line, MaterialTheme.colorScheme.onSurface)
+                    Dial(heading, rows, closeBy.map { it.second }, m.signal, m.queued, m.danger, m.line, MaterialTheme.colorScheme.onSurface)
                 }
             }
             item {
@@ -172,7 +181,23 @@ fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
                 }
             }
             notice?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = m.signal) } }
-            if (rows.isEmpty()) item { Text("Nobody has shared a position or dropped a pin yet.", style = MaterialTheme.typography.bodyMedium, color = m.textMuted) }
+            if (rows.isEmpty() && closeBy.isEmpty()) item { Text("Nobody has shared a position or dropped a pin yet.", style = MaterialTheme.typography.bodyMedium, color = m.textMuted) }
+            items(closeBy, key = { "near:" + it.first }) { (_, name) ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(m.surface2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(12.dp).clip(RoundedCornerShape(99.dp)).border(2.dp, m.signal, RoundedCornerShape(99.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = MaterialTheme.typography.titleSmall)
+                        Text("In radio range now (roughly within 100 m) · direction unknown until they share their position", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    }
+                }
+            }
+            if (hiddenInRange > 0) item {
+                Text(
+                    if (hiddenInRange == 1) "1 more Farhop phone in radio range that keeps its name hidden." else "$hiddenInRange more Farhop phones in radio range that keep their names hidden.",
+                    style = MaterialTheme.typography.bodySmall, color = m.textMuted, modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
             items(rows, key = { it.w.contactId + ":" + it.w.slot }) { r ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(m.surface2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(12.dp).clip(RoundedCornerShape(99.dp)).background(if (r.w.kind == 9) m.danger else if (r.w.slot == "live") m.signal else m.queued))
@@ -214,33 +239,54 @@ fun RadarScreen(container: AppContainer, state: MeshUiState, vm: MeshViewModel, 
 private class RadarRow(val w: WaypointEntity, val name: String, val distanceM: Double?, val bearing: Double?)
 
 @Composable
-private fun Dial(heading: Float, rows: List<RadarRow>, signal: Color, warm: Color, danger: Color, line: Color, ink: Color) {
+private fun Dial(heading: Float, rows: List<RadarRow>, closeBy: List<String>, signal: Color, warm: Color, danger: Color, line: Color, ink: Color) {
     Canvas(Modifier.fillMaxSize().padding(14.dp)) {
         val c = Offset(size.width / 2, size.height / 2)
         val r = min(size.width, size.height) / 2
         for (k in 1..3) drawCircle(line, r * k / 3, c, style = Stroke(1.dp.toPx()))
-        // Cardinal marks rotate with the phone so north stays north.
-        val paint = android.graphics.Paint().apply { color = ink.hashCode(); textAlign = android.graphics.Paint.Align.CENTER; textSize = 12.sp.toPx(); isAntiAlias = true }
+        // Cardinal marks rotate with the phone so north stays north. (toArgb: a Compose Color's hashCode is not a colour.)
+        val paint = android.graphics.Paint().apply { color = ink.toArgb(); textAlign = android.graphics.Paint.Align.CENTER; textSize = 12.sp.toPx(); isAntiAlias = true }
         listOf("N" to 0f, "E" to 90f, "S" to 180f, "W" to 270f).forEach { (t, deg) ->
             val a = Math.toRadians((deg - heading).toDouble() - 90)
             val p = Offset(c.x + (r - 10.dp.toPx()) * cos(a).toFloat(), c.y + (r - 10.dp.toPx()) * sin(a).toFloat())
-            drawContext.canvas.nativeCanvas.drawText(t, p.x, p.y + 4.dp.toPx(), paint.apply { color = if (t == "N") signal.hashCode() else ink.hashCode() })
+            drawContext.canvas.nativeCanvas.drawText(t, p.x, p.y + 4.dp.toPx(), paint.apply { color = if (t == "N") signal.toArgb() else ink.toArgb() })
         }
         // Up on the dial is where the phone points.
         drawLine(signal.copy(alpha = 0.5f), Offset(c.x, c.y), Offset(c.x, c.y - r), 2.dp.toPx())
         drawCircle(signal, 7.dp.toPx(), c)
-        // Log scale: 50 m at the inner ring, 5 km at the edge.
+
+        fun label(text: String, p: Offset) = drawContext.canvas.nativeCanvas.drawText(text.take(12), p.x, p.y - 10.dp.toPx(), paint.apply { color = ink.toArgb() })
+        fun spread(i: Int, n: Int, offsetDeg: Double) = Math.toRadians(offsetDeg + 360.0 * i / n.coerceAtLeast(1) - 90.0)
+
+        // In radio range, no position: hollow dots on a dashed ring close in (radio reaches ~100 m).
+        if (closeBy.isNotEmpty()) {
+            val rr = 0.27f * r
+            drawCircle(signal.copy(alpha = 0.35f), rr, c, style = Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 8f))))
+            closeBy.forEachIndexed { i, name ->
+                val a = spread(i, closeBy.size, 20.0)
+                val p = Offset(c.x + (rr * cos(a)).toFloat(), c.y + (rr * sin(a)).toFloat())
+                drawCircle(signal, 6.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+                label(name, p)
+            }
+        }
+        // Log scale: 50 m at the inner ring, 5 km at the edge. Without our own fix the distance is
+        // unknown: those go round the rim instead of vanishing.
+        val unplaced = rows.filter { it.distanceM == null || it.bearing == null }
         rows.forEach { row ->
-            val d = row.distanceM ?: return@forEach
-            val b = row.bearing ?: return@forEach
-            val t = ((Math.log10(d.coerceAtLeast(50.0)) - Math.log10(50.0)) / (Math.log10(5000.0) - Math.log10(50.0))).coerceIn(0.0, 1.0)
-            val rr = (0.18 + 0.78 * t) * r
-            val a = Math.toRadians(b - heading - 90.0)
-            val p = Offset(c.x + (rr * cos(a)).toFloat(), c.y + (rr * sin(a)).toFloat())
             val col = if (row.w.kind == 9) danger else if (row.w.slot == "live") signal else warm
+            val p = if (row.distanceM != null && row.bearing != null) {
+                val t = ((Math.log10(row.distanceM.coerceAtLeast(50.0)) - Math.log10(50.0)) / (Math.log10(5000.0) - Math.log10(50.0))).coerceIn(0.0, 1.0)
+                val rr = (0.18 + 0.78 * t) * r
+                val a = Math.toRadians(row.bearing - heading - 90.0)
+                Offset(c.x + (rr * cos(a)).toFloat(), c.y + (rr * sin(a)).toFloat())
+            } else {
+                val a = spread(unplaced.indexOf(row), unplaced.size, 0.0)
+                val rr = 0.9f * r
+                Offset(c.x + (rr * cos(a)).toFloat(), c.y + (rr * sin(a)).toFloat())
+            }
             drawCircle(col.copy(alpha = 0.25f), 12.dp.toPx(), p)
             drawCircle(col, 6.dp.toPx(), p)
-            drawContext.canvas.nativeCanvas.drawText(row.name.take(10), p.x, p.y - 10.dp.toPx(), paint.apply { color = ink.hashCode() })
+            label(if (row.distanceM == null) row.name.take(10) + " ?" else row.name, p)
         }
     }
 }

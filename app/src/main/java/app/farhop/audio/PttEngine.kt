@@ -237,7 +237,7 @@ class PttEngine(
                     var read = 0
                     while (read < FRAME_BYTES && talking.get()) {
                         val n = recorder.read(buf, read, FRAME_BYTES - read)
-                        if (n <= 0) break
+                        if (n <= 0) { MeshLog.w("burst ended: microphone read returned $n"); break }
                         read += n
                     }
                     if (read < FRAME_BYTES) break
@@ -277,7 +277,7 @@ class PttEngine(
                     if (!burst.append(buf, FRAME_BYTES) && codec == null) break
                     val c = codec
                     if (c != null && live) {
-                        val packets = c.encode(buf) ?: break
+                        val packets = c.encode(buf) ?: run { MeshLog.w("burst ended: voice encoder failed"); null } ?: break
                         var ok = true
                         for (p in packets) {
                             val flags = if (first) MeshEngine.VOICE_FLAG_START else 0
@@ -285,7 +285,7 @@ class PttEngine(
                             ok = fanOut(endpoints, talk, seq++, flags, c.id, p)
                             if (!ok) break
                         }
-                        if (!ok) break
+                        if (!ok) { MeshLog.w("burst ended: no link took the voice frame"); break }
                     }
                     _state.value = _state.value.copy(level = level, framesSent = seq, capturedMs = burst.durationMs(SAMPLE_RATE))
                 }

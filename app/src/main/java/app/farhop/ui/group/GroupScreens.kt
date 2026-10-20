@@ -90,7 +90,7 @@ import kotlinx.coroutines.launch
 /** Name the group, tick friends, done. Only friends (mutual consent) can be added. */
 @Composable
 fun CreateGroupScreen(container: AppContainer, onBack: () -> Unit, onCreated: (String) -> Unit) {
-    val friends by container.messages.friends().collectAsStateWithLifecycle(initialValue = emptyList())
+    val friends by remember() { container.messages.friends() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
@@ -149,7 +149,7 @@ fun CreateGroupScreen(container: AppContainer, onBack: () -> Unit, onCreated: (S
                     scope.launch {
                         val id = container.messages.createGroup(name, picked.value.toList())
                         busy = false
-                        if (id != null) onCreated(id)
+                        if (id != null) app.farhop.ui.onMain { onCreated(id) }
                     }
                 },
             )
@@ -161,9 +161,9 @@ fun CreateGroupScreen(container: AppContainer, onBack: () -> Unit, onCreated: (S
 
 @Composable
 fun GroupChatScreen(container: AppContainer, state: MeshUiState, groupId: String, onBack: () -> Unit, onOpenInfo: () -> Unit) {
-    val group by container.messages.group(groupId).collectAsStateWithLifecycle(initialValue = null)
-    val members by container.messages.members(groupId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val messages by container.messages.groupConversation(groupId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val group by remember(groupId) { container.messages.group(groupId) }.collectAsStateWithLifecycle(initialValue = null)
+    val members by remember(groupId) { container.messages.members(groupId) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val messages by remember(groupId) { container.messages.groupConversation(groupId) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -211,7 +211,7 @@ fun GroupChatScreen(container: AppContainer, state: MeshUiState, groupId: String
                     Text("Group invite", style = MaterialTheme.typography.titleSmall)
                     Text("${names[g.invitedBy] ?: "A friend"} invited you. Nothing is shared with the group until you join.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
                 }
-                TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { scope.launch { container.messages.leaveGroup(groupId); onBack() } }) { Text("Decline", color = m.danger) }
+                TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { scope.launch { container.messages.leaveGroup(groupId); app.farhop.ui.onMain(onBack) } }) { Text("Decline", color = m.danger) }
                 androidx.compose.material3.Button(
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(999.dp),
@@ -306,9 +306,9 @@ private fun GroupBubble(msg: Message, grouped: Boolean, senderName: String, send
 
 @Composable
 fun GroupInfoScreen(container: AppContainer, state: MeshUiState, groupId: String, onBack: () -> Unit, onLeft: () -> Unit) {
-    val group by container.messages.group(groupId).collectAsStateWithLifecycle(initialValue = null)
-    val members by container.messages.members(groupId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val friends by container.messages.friends().collectAsStateWithLifecycle(initialValue = emptyList())
+    val group by remember(groupId) { container.messages.group(groupId) }.collectAsStateWithLifecycle(initialValue = null)
+    val members by remember(groupId) { container.messages.members(groupId) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val friends by remember() { container.messages.friends() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
     val me = state.identity?.nodeIdHex
@@ -369,7 +369,7 @@ fun GroupInfoScreen(container: AppContainer, state: MeshUiState, groupId: String
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text("Leave ${group?.name ?: "group"}?") },
-            confirmButton = { TextButton(onClick = { scope.launch { container.messages.leaveGroup(groupId); onLeft() } }) { Text("Leave", color = m.danger) } },
+            confirmButton = { TextButton(onClick = { scope.launch { container.messages.leaveGroup(groupId); app.farhop.ui.onMain(onLeft) } }) { Text("Leave", color = m.danger) } },
             dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Cancel") } },
         )
     }

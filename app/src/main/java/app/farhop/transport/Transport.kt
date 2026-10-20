@@ -51,10 +51,16 @@ interface Transport {
     fun connect(endpointId: String)
     fun disconnect(endpointId: String)
     /**
-     * Queues [bytes] for the endpoint and returns the payload id, or -1 when it is not
+     * Queues [bytes] for the endpoint and returns the payload id, or [NOT_SENT] when it is not
      * connected. Completion arrives later as [TransportEvent.Sent] or [TransportEvent.SendFailed].
+     * Payload ids can be negative (Nearby's are random 64-bit values): test against [NOT_SENT],
+     * never against zero — that mistake dropped every other frame.
      */
     fun send(endpointId: String, bytes: ByteArray): Long
+
+    companion object {
+        const val NOT_SENT = Long.MIN_VALUE
+    }
 }
 
 enum class TransportState { STOPPED, STARTING, RUNNING, ERROR }

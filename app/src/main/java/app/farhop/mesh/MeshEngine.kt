@@ -184,7 +184,7 @@ class MeshEngine(
         var peerTalkBase: Int = 0
         var peerHave: Bloom? = null
         /** From the peer's sketch: the ids we hold that it lacks. Null = unknown, use the Bloom filter. */
-        var peerLacks: HashSet<String>? = null
+        var peerLacks: MutableSet<String>? = null
         var summarySent = false
         var sent = 0
         var received = 0
@@ -412,6 +412,7 @@ class MeshEngine(
             publishLinks()
         }
         sendProbe(me, link)
+        handshakeWatchdog(link)
     }
 
     /**
@@ -454,12 +455,33 @@ class MeshEngine(
     }
 
     private suspend fun onDisconnected(endpointId: String) {
-        linksMutex.withLock {
-            linkMap.remove(endpointId)?.let { recordEncounter(it) }
-            publishLinks()
+        val gone = linksMutex.withLock {
+            linkMap.remove(endpointId)?.also { recordEncounter(it) }.also { publishLinks() }
         }
         // Whatever was still on the radio for that link is unconfirmed: it will be offered again.
         pendingSends.values.removeAll { it.endpointId == endpointId }
+        // So is what the radio delivered but the peer never acknowledged: next link, it goes again.
+        gone?.nodeId?.let { id ->
+            val n = db.handoffs().forgetUnconfirmed(id, gone.connectedAt)
+            if (n > 0) MeshLog.d("$n unacknowledged bundle(s) for ${MeshLog.short(id)} will be offered again")
+        }
+    }
+
+    /**
+     * A handshake that never finishes leaves a half-open link: the peer may believe it is
+     * authenticated and send into a pipe this side ignores. Drop it so both sides start over.
+     */
+    private fun handshakeWatchdog(link: Link) {
+        scope.launch {
+            delay(HANDSHAKE_TIMEOUT_MS)
+            post {
+                val still = linksMutex.withLock { linkMap[link.endpointId] === link }
+                if (still && !link.ready) {
+                    MeshLog.w("handshake on ${MeshLog.short(link.endpointId)} never finished; relinking")
+                    transport.disconnect(link.endpointId)
+                }
+            }
+        }
     }
 
     private suspend fun onData(me: LocalIdentity, e: TransportEvent.Data) {
@@ -484,7 +506,13 @@ class MeshEngine(
     private suspend fun onProbe(me: LocalIdentity, link: Link, probe: Probe) {
         if (++link.probesSeen > MAX_PROBES_PER_LINK) { transport.disconnect(link.endpointId); return }
         if (link.theirProbe != null) {
-            if (link.authenticated) return
+            if (link.authenticated) {
+                // We finished, they started over: our last AUTH never reached them, so they discard
+                // everything we send. Relink rather than talk into a half-open pipe.
+                MeshLog.w("peer restarted a finished handshake on ${MeshLog.short(link.endpointId)}; relinking")
+                transport.disconnect(link.endpointId)
+                return
+            }
             // The peer started over. Our nonce only changes if we answer with a new PROBE; otherwise it
             // keeps the one the peer already has, so its Hello still lines up with ours.
             link.clearHelloState()
@@ -791,7 +819,13 @@ class MeshEngine(
      */
     private suspend fun onSummary(link: Link, s: Summary) {
         link.peerHave = Bloom.fromWire(s.have)
-        link.peerLacks = exactOffers(s)
+        // Concurrent: storeBundle adds to it while a push may be draining it. A bundle stored while
+        // the sketch was being decoded lands in neither the snapshot nor the new set: add it back.
+        // A few seconds of margin: a bundle is stamped just before it is written. Offering one the
+        // peer already has costs a HAVE, nothing more.
+        val snapshotAt = System.currentTimeMillis() - 5_000
+        link.peerLacks = exactOffers(s)?.let { java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { addAll(it) } }
+        link.peerLacks?.addAll(db.bundles().heldIdsSince(snapshotAt))
         if (link.friend) {
             Bloom.fromWire(s.delivered)?.takeIf { it.fillRatio() <= MAX_BLOOM_FILL }?.let { done ->
                 for (b in db.bundles().carried()) {
@@ -952,6 +986,12 @@ class MeshEngine(
                 priority = BundleKind.priority(bundle.h.kind),
             ),
         )
+        // A peer's sketch only covers what we held when it arrived: anything stored since is new
+        // to every open link. Without this a room message or a carried bundle written while two
+        // phones stay linked would wait for the next reconnect. The relay query still skips the
+        // peer it came from and anyone it was already given to.
+        val id = bundle.h.id.toHex()
+        linksMutex.withLock { linkMap.values.forEach { it.peerLacks?.add(id) } }
     }
 
     private suspend fun pushToAllLinks() {
@@ -1008,7 +1048,7 @@ class MeshEngine(
         if (!toDestination && give < 1) return false
         val outgoing = Bundle(bundle.h, bundle.hops, give, bundle.eph, bundle.ct, bundle.sig)
         val payloadId = transport.send(link.endpointId, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = outgoing)))
-        if (payloadId < 0) return false
+        if (payloadId == Transport.NOT_SENT) return false
         link.sent++
         link.pushed++
         if (toDestination) {
@@ -1831,12 +1871,14 @@ class MeshEngine(
     // ---- voice --------------------------------------------------------------
 
     suspend fun sendVoice(endpointId: String, talk: Int, seq: Long, flags: Int, codec: Int, data: ByteArray): Boolean {
-        val link = linksMutex.withLock { linkMap[endpointId] } ?: return false
-        if (!link.friend) return false
-        val key = link.voiceKey ?: return false
+        val link = linksMutex.withLock { linkMap[endpointId] } ?: run { MeshLog.w("voice: no link ${MeshLog.short(endpointId)}"); return false }
+        if (!link.friend) { MeshLog.w("voice: link ${MeshLog.short(endpointId)} is not a friend link"); return false }
+        val key = link.voiceKey ?: run { MeshLog.w("voice: link ${MeshLog.short(endpointId)} has no voice key"); return false }
         val talkId = link.talkBase or (talk and Int.MAX_VALUE)
         val ct = Crypto.seal(key, Crypto.counterNonce(talkId, seq), voiceAad(talkId, seq, flags), data)
-        return send(link, Frame(t = FrameType.VOICE, voice = VoiceFrame(talkId, seq, flags, codec, ct)))
+        return send(link, Frame(t = FrameType.VOICE, voice = VoiceFrame(talkId, seq, flags, codec, ct))).also {
+            if (!it) MeshLog.w("voice: radio refused the frame for ${MeshLog.short(endpointId)} (state ${transport.endpoints.value[endpointId]?.state})")
+        }
     }
 
     /** Frames must carry the *peer's* direction bit; seq is strictly increasing per talk and remembered past END. */
@@ -1856,7 +1898,7 @@ class MeshEngine(
 
     // ---- helpers ------------------------------------------------------------
 
-    private fun send(link: Link, frame: Frame): Boolean = transport.send(link.endpointId, Wire.encode(frame)) >= 0
+    private fun send(link: Link, frame: Frame): Boolean = transport.send(link.endpointId, Wire.encode(frame)) != Transport.NOT_SENT
 
     private suspend fun recordEncounter(link: Link) {
         val id = link.nodeId ?: return
@@ -1910,6 +1952,8 @@ class MeshEngine(
         private const val REPROBE_REPLY_GAP_MS = 3_000L
         /** How long an unidentified, non-relay link may wait for the peer to recognise us. */
         private const val HANDSHAKE_GRACE_MS = 6_000L
+        /** Probe, Hello and AUTH take well under a second on a healthy link; this allows for a congested one. */
+        private const val HANDSHAKE_TIMEOUT_MS = 20_000L
         private const val STATUS_TTL_MS = 24L * 60 * 60 * 1000
         private const val SOS_TTL_MS = 24L * 60 * 60 * 1000
         private const val CHAIN_PING_TTL_MS = 10L * 60 * 1000

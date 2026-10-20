@@ -321,9 +321,9 @@ class WifiAwareTransport(
     }
 
     override fun send(endpointId: String, bytes: ByteArray): Long {
-        val peer = peers[endpointId] ?: return -1
-        val out = peer.out ?: return -1
-        if (bytes.size > MAX_FRAME) return -1
+        val peer = peers[endpointId] ?: return Transport.NOT_SENT
+        val out = peer.out ?: return Transport.NOT_SENT
+        if (bytes.size > MAX_FRAME) return Transport.NOT_SENT
         val id = payloadIds.getAndIncrement()
         scope.launch(Dispatchers.IO) {
             val ok = runCatching { synchronized(out) { out.writeInt(bytes.size); out.write(bytes); out.flush() } }.isSuccess

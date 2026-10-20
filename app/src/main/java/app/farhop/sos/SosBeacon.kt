@@ -48,32 +48,10 @@ class SosBeacon(private val context: Context) {
 
     private fun permitted(perm: String) = Build.VERSION.SDK_INT < 31 || ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
 
-    fun encode(id6: ByteArray, cancel: Boolean, hops: Int, battery: Int?, lat: Double?, lon: Double?, ttlMin: Int): ByteArray {
-        val b = ByteBuffer.allocate(20)
-        b.put(MAGIC); b.put(id6, 0, 6)
-        b.put(((if (cancel) 1 else 0) or ((hops.coerceIn(0, 3)) shl 1)).toByte())
-        b.put((battery ?: 255).coerceIn(0, 255).toByte())
-        b.putInt(lat?.let { (it * 1e6).toInt() } ?: Int.MIN_VALUE)
-        b.putInt(lon?.let { (it * 1e6).toInt() } ?: Int.MIN_VALUE)
-        b.put(ttlMin.coerceIn(0, 255).toByte())
-        return b.array()
-    }
+    fun encode(id6: ByteArray, cancel: Boolean, hops: Int, battery: Int?, lat: Double?, lon: Double?, ttlMin: Int): ByteArray =
+        Companion.encode(id6, cancel, hops, battery, lat, lon, ttlMin)
 
-    fun decode(data: ByteArray, rssi: Int): Heard? {
-        if (data.size < 20 || !data.copyOf(4).contentEquals(MAGIC)) return null
-        val b = ByteBuffer.wrap(data)
-        b.position(4)
-        val id = ByteArray(6).also { b.get(it) }
-        val flags = b.get().toInt() and 0xFF
-        val bat = b.get().toInt() and 0xFF
-        val lat = b.int; val lon = b.int
-        return Heard(
-            id = id.toHex(), cancel = flags and 1 != 0, hops = (flags shr 1) and 3,
-            battery = bat.takeIf { it != 255 },
-            lat = lat.takeIf { it != Int.MIN_VALUE }?.let { it / 1e6 }, lon = lon.takeIf { it != Int.MIN_VALUE }?.let { it / 1e6 },
-            rssi = rssi, at = System.currentTimeMillis(),
-        )
-    }
+    fun decode(data: ByteArray, rssi: Int): Heard? = Companion.decode(data, rssi)
 
     /** Starts (or replaces) the advertisement. Returns false when Bluetooth or the permission is missing. */
     @Suppress("MissingPermission")
@@ -149,5 +127,36 @@ class SosBeacon(private val context: Context) {
     companion object {
         const val COMPANY = 0xFFFF
         val MAGIC = "FHS1".toByteArray()
+        /** "FHS1" 4 + id 6 + flags 1 + battery 1 + lat 4 + lon 4 + ttl 1. Was 20, one short: every SOS crashed the app. */
+        const val SIZE = 21
+        /** Older senders never got the ttl byte out; accept what decode actually reads. */
+        private const val MIN_SIZE = 20
+
+        fun encode(id6: ByteArray, cancel: Boolean, hops: Int, battery: Int?, lat: Double?, lon: Double?, ttlMin: Int): ByteArray {
+            val b = ByteBuffer.allocate(SIZE)
+            b.put(MAGIC); b.put(id6, 0, 6)
+            b.put(((if (cancel) 1 else 0) or ((hops.coerceIn(0, 3)) shl 1)).toByte())
+            b.put((battery ?: 255).coerceIn(0, 255).toByte())
+            b.putInt(lat?.let { (it * 1e6).toInt() } ?: Int.MIN_VALUE)
+            b.putInt(lon?.let { (it * 1e6).toInt() } ?: Int.MIN_VALUE)
+            b.put(ttlMin.coerceIn(0, 255).toByte())
+            return b.array()
+        }
+
+        fun decode(data: ByteArray, rssi: Int): Heard? {
+            if (data.size < MIN_SIZE || !data.copyOf(4).contentEquals(MAGIC)) return null
+            val b = ByteBuffer.wrap(data)
+            b.position(4)
+            val id = ByteArray(6).also { b.get(it) }
+            val flags = b.get().toInt() and 0xFF
+            val bat = b.get().toInt() and 0xFF
+            val lat = b.int; val lon = b.int
+            return Heard(
+                id = id.toHex(), cancel = flags and 1 != 0, hops = (flags shr 1) and 3,
+                battery = bat.takeIf { it != 255 },
+                lat = lat.takeIf { it != Int.MIN_VALUE }?.let { it / 1e6 }, lon = lon.takeIf { it != Int.MIN_VALUE }?.let { it / 1e6 },
+                rssi = rssi, at = System.currentTimeMillis(),
+            )
+        }
     }
 }

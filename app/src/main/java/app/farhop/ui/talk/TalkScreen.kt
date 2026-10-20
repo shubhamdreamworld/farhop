@@ -96,7 +96,7 @@ fun TalkScreen(container: AppContainer, state: MeshUiState, onOpenWalkie: () -> 
     val pttState by ptt.state.collectAsStateWithLifecycle()
     val lastBurst by ptt.lastBurst.collectAsStateWithLifecycle()
     val transcribing by ptt.transcribing.collectAsStateWithLifecycle()
-    val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
+    val contacts by remember() { container.messages.contacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current

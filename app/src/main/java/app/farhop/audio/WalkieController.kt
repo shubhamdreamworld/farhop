@@ -220,7 +220,7 @@ class WalkieController(
     private fun act(action: WalkieKeyLogic.Action) {
         when (action) {
             WalkieKeyLogic.Action.START -> if (!startTalking()) keys.reset()
-            WalkieKeyLogic.Action.STOP -> stopTalking()
+            WalkieKeyLogic.Action.STOP -> { MeshLog.d("walkie: talk key released"); stopTalking() }
             WalkieKeyLogic.Action.NONE -> Unit
         }
         latched.value = keys.isLatched
@@ -230,15 +230,16 @@ class WalkieController(
         val st = _state.value
         val mode = ptt.state.value.mode
         if (mode == PttEngine.Mode.RECEIVING) {
-            busy(); return false
+            MeshLog.d("walkie: channel busy"); busy(); return false
         }
         if (!micAllowed() || androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            _events.tryEmit(Event.NO_MIC); buzz(BUZZ_BUSY); return false
+            MeshLog.w("walkie: microphone not allowed now"); _events.tryEmit(Event.NO_MIC); buzz(BUZZ_BUSY); return false
         }
         val ch = st.channel
         if (ch == null) {
-            _events.tryEmit(Event.OUT_OF_RANGE); buzz(BUZZ_BUSY); return false
+            MeshLog.w("walkie: no channel"); _events.tryEmit(Event.OUT_OF_RANGE); buzz(BUZZ_BUSY); return false
         }
+        MeshLog.d("walkie: talk to ${st.endpoints.size} link(s), mode was $mode")
         if (mode == PttEngine.Mode.REPLAY) ptt.stopReplay()
         buzz(BUZZ_DOWN)
         if (mode == PttEngine.Mode.VOX) {

@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -179,6 +180,65 @@ class MeshFlowTest {
         val id = a.engine.sendChannelText(ca, "tea at six")!!
         val got = until(what = "B reads the room") { b.db.messages().get(id) }
         assertEquals(cb, got.channelId)
+    }
+
+    /**
+     * A congested radio loses one AUTH: one side is authenticated, the other is stuck mid-handshake
+     * and discards everything. The stuck side must give up and relink, and a message the
+     * authenticated side "sent" into the half-open link must still arrive.
+     */
+    @Test
+    fun halfOpenHandshakeHealsAndItsMailStillArrives() = runBlocking {
+        befriend()
+        a.transport.breakLink()
+        until(what = "links gone") { if (a.engine.links.value.isEmpty() && b.engine.links.value.isEmpty()) true else null }
+        var loseOne = true
+        b.transport.drop = { f -> loseOne && Wire.decode(f)?.t == FrameType.AUTH && run { loseOne = false; true } }
+        a.transport.reconnectAfterDisconnectMs = 500; b.transport.reconnectAfterDisconnectMs = 500
+        a.transport.reconnect()
+        until(what = "B authenticated") { b.engine.links.value.values.firstOrNull { it.authenticated } }
+        assertTrue("A stuck mid-handshake", a.engine.links.value.values.none { it.authenticated })
+        val id = b.engine.sendText(a.id, "through a half-open link")!!
+        val got = until(timeoutMs = 60_000, what = "A gets it after the link heals") { a.db.messages().get(id) }
+        assertEquals(b.id, got.contactId)
+        until(what = "B sees DELIVERED") { b.db.messages().get(id)?.takeIf { it.state == MessageState.DELIVERED } }
+        Unit
+    }
+
+    /** Push-to-talk: three seconds held on A must arrive as live voice frames on B. */
+    @Test
+    fun liveVoiceReachesTheFriend() = runBlocking {
+        befriend()
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(ctx.packageName, android.Manifest.permission.RECORD_AUDIO)
+        val pa = app.farhop.audio.PttEngine(ctx, scope, a.engine, app.farhop.audio.Transcriber(ctx, settings))
+        val pb = app.farhop.audio.PttEngine(ctx, scope, b.engine, app.farhop.audio.Transcriber(ctx, settings))
+        val ep = until(what = "A's friend link") { a.engine.links.value.values.firstOrNull { it.friend }?.endpointId }
+        var heard = 0L
+        var sent = 0L
+        val watch = scope.launch {
+            launch { pb.state.collect { if (it.framesReceived > heard) heard = it.framesReceived } }
+            launch { pa.state.collect { if (it.framesSent > sent) sent = it.framesSent } }
+        }
+        pa.startTalking(ep, b.id)
+        delay(3_000)
+        pa.stopTalking()
+        delay(1_500)
+        watch.cancel()
+        assertTrue("A sent $sent frames in 3 s", sent >= 100)
+        assertTrue("B heard $heard frames", heard >= 100)
+        pa.release(); pb.release()
+    }
+
+    /** The race the room test used to win by luck: summaries swapped first, the message written after. */
+    @Test
+    fun roomMessageWrittenLongAfterLinkingStillArrives() = runBlocking {
+        linked()
+        delay(2_000) // both summaries are in: each side's "what the peer lacks" is settled and empty
+        val ca = a.engine.joinChannel("ridge", "glacier9", 60L * 60 * 1000)!!
+        b.engine.joinChannel("ridge", "glacier9", 60L * 60 * 1000)!!
+        val id = a.engine.sendChannelText(ca, "rope up at the col")!!
+        val got = until(timeoutMs = 10_000, what = "B reads a room message sent on a settled link") { b.db.messages().get(id) }
+        assertEquals(ca, got.channelId)
     }
 
     @Test

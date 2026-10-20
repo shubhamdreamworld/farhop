@@ -75,11 +75,11 @@ fun ChatsScreen(
     onCreateGroup: () -> Unit,
     onOpenChannel: (String) -> Unit = {},
 ) {
-    val conversations by container.messages.conversations().collectAsStateWithLifecycle(initialValue = emptyList())
-    val channels by container.messages.channels().collectAsStateWithLifecycle(initialValue = emptyList())
+    val conversations by remember() { container.messages.conversations() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val channels by remember() { container.messages.channels() }.collectAsStateWithLifecycle(initialValue = emptyList())
     var showJoinChannel by remember { mutableStateOf(false) }
     if (showJoinChannel) app.farhop.ui.channel.JoinChannelSheet(container, onJoined = { showJoinChannel = false; onOpenChannel(it) }, onDismiss = { showJoinChannel = false })
-    val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
+    val contacts by remember() { container.messages.contacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
     val liveIds = state.authenticatedLinks.mapNotNull { it.nodeId }.toSet()

@@ -89,7 +89,7 @@ fun ContactScreen(
     onBack: () -> Unit,
     onOpenChat: () -> Unit,
 ) {
-    val contact by container.messages.contact(contactId).collectAsStateWithLifecycle(initialValue = null)
+    val contact by remember(contactId) { container.messages.contact(contactId) }.collectAsStateWithLifecycle(initialValue = null)
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -235,7 +235,7 @@ fun ContactScreen(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete conversation?") },
             text = { Text("Messages are removed from this phone and the chat disappears from the list until something new arrives. Copies already carried by relays keep travelling until they expire.") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { container.messages.deleteConversation(contactId); onBack() } }) { Text("Delete", color = m.danger) } },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { container.messages.deleteConversation(contactId); app.farhop.ui.onMain(onBack) } }) { Text("Delete", color = m.danger) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
@@ -245,7 +245,7 @@ fun ContactScreen(
             onDismissRequest = { confirmBlock = false },
             title = { Text(if (blocked) "Unblock ${contact?.name}?" else "Block ${contact?.name}?") },
             text = { Text(if (blocked) "They'll be able to link with you and message you again." else "Any live link is dropped right now, the chat is hidden, and anything they send is thrown away. They are not told.") },
-            confirmButton = { TextButton(onClick = { confirmBlock = false; scope.launch { container.messages.setBlocked(contactId, !blocked); if (!blocked) onBack() } }) { Text(if (blocked) "Unblock" else "Block", color = if (blocked) m.signal else m.danger) } },
+            confirmButton = { TextButton(onClick = { confirmBlock = false; scope.launch { container.messages.setBlocked(contactId, !blocked); if (!blocked) app.farhop.ui.onMain(onBack) } }) { Text(if (blocked) "Unblock" else "Block", color = if (blocked) m.signal else m.danger) } },
             dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text("Cancel") } },
         )
     }
@@ -254,7 +254,7 @@ fun ContactScreen(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove ${contact?.name}?") },
             text = { Text("Their keys, the chat and the friendship are deleted from this phone. If they message you again it arrives as a new friend request.") },
-            confirmButton = { TextButton(onClick = { confirmRemove = false; scope.launch { container.messages.removeFriend(contactId); onBack() } }) { Text("Remove", color = m.danger) } },
+            confirmButton = { TextButton(onClick = { confirmRemove = false; scope.launch { container.messages.removeFriend(contactId); app.farhop.ui.onMain(onBack) } }) { Text("Remove", color = m.danger) } },
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
         )
     }

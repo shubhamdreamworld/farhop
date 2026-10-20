@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Asked once in onboarding so the mesh is not killed in the background (allowed for messengers without push). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Only to post "Farhop is off, enter your passcode" after a restart; nothing starts by itself. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
@@ -67,6 +69,16 @@
             android:name=".service.MeshService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|microphone" />
+
+        <!-- After a reboot or an update: remind the user the mesh is off until the passcode is entered. -->
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Lets "Share Farhop" hand our own APK to Bluetooth / Quick Share. -->
         <!-- EmojiCompat is configured in MeshApp with the bundled font; stop the default (downloadable) initializer. -->

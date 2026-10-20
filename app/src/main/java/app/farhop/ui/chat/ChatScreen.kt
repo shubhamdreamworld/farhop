@@ -98,9 +98,9 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenContact: () -> Unit,
 ) {
-    val contact by container.messages.contact(contactId).collectAsStateWithLifecycle(initialValue = null)
-    val messages by container.messages.conversation(contactId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val media by container.messages.media(contactId).collectAsStateWithLifecycle(initialValue = emptyMap())
+    val contact by remember(contactId) { container.messages.contact(contactId) }.collectAsStateWithLifecycle(initialValue = null)
+    val messages by remember(contactId) { container.messages.conversation(contactId) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val media by remember(contactId) { container.messages.media(contactId) }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val m = MaterialTheme.farhop
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()

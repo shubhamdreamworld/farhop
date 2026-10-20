@@ -97,6 +97,10 @@ class NearbyTransport(
         if (_state.value == TransportState.RUNNING || _state.value == TransportState.STARTING) return
         this.localName = localName
         _state.value = TransportState.STARTING
+        // Play services keeps Nearby state across our process: after Farhop was killed while
+        // linked, every first connection failed with I/O errors (8012) until a radio restart —
+        // about 40 s on every start in the field. Start from a clean slate instead.
+        runCatching { client.stopAllEndpoints(); client.stopAdvertising(); client.stopDiscovery() }
         startAdvertising {
             _state.value = TransportState.RUNNING
             if (wantDiscovery) startDiscovery()
@@ -189,6 +193,7 @@ class NearbyTransport(
 
     override fun stop() {
         retryJobs.values.forEach { it.cancel() }
+        connectWatch.values.forEach { it.cancel() }; connectWatch.clear()
         retryJobs.clear()
         attempts.clear()
         client.stopAdvertising()
@@ -203,18 +208,45 @@ class NearbyTransport(
         val ep = _endpoints.value[endpointId] ?: return
         if (ep.state != LinkState.FOUND) return
         setState(endpointId, LinkState.CONNECTING)
+        watchConnecting(endpointId)
         client.requestConnection(localName, endpointId, lifecycle, connectionOptions())
             .addOnFailureListener { e ->
                 val code = statusOf(e)
                 if (code == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) return@addOnFailureListener
                 MeshLog.w("requestConnection(${MeshLog.short(endpointId)}) failed: $code")
+                // Both sides call at once: our attempt can fail *after* theirs connected. That late
+                // failure must not mark a live link as merely found (every send to it would be refused).
+                if (_endpoints.value[endpointId]?.state == LinkState.CONNECTED) return@addOnFailureListener
                 setState(endpointId, LinkState.FOUND)
                 inbox.trySend(TransportEvent.ConnectFailed(endpointId, "status $code"))
                 scheduleRetry(endpointId)
             }
     }
 
-    /** Both sides initiate; collisions fail fast, so back off a little and try again. */
+    /**
+     * Nearby can leave an attempt hanging for about a minute before it gives up (seen in the
+     * field: one stuck attempt, 60 s of silence, then error 8012). Cut it short and try again.
+     */
+    private val connectWatch = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    private fun watchConnecting(endpointId: String) {
+        connectWatch.remove(endpointId)?.cancel()
+        connectWatch[endpointId] = scope.launch {
+            delay(CONNECT_TIMEOUT_MS)
+            connectWatch.remove(endpointId)
+            if (_endpoints.value[endpointId]?.state != LinkState.CONNECTING) return@launch
+            MeshLog.w("connection to ${MeshLog.short(endpointId)} hung ${CONNECT_TIMEOUT_MS / 1000} s; retrying")
+            client.disconnectFromEndpoint(endpointId) // cancels the pending attempt
+            setState(endpointId, LinkState.FOUND)
+            inbox.trySend(TransportEvent.ConnectFailed(endpointId, "timeout"))
+            scheduleRetry(endpointId)
+        }
+    }
+
+    /** The phone with the smaller advertised name places the call. Names are random per epoch. */
+    private fun shouldCall(peerName: String): Boolean = localName < peerName
+
+    /** Collisions fail fast, so back off a little and try again. */
     private fun scheduleRetry(endpointId: String) {
         val n = (attempts[endpointId] ?: 0) + 1
         attempts[endpointId] = n
@@ -234,7 +266,7 @@ class NearbyTransport(
     }
 
     override fun send(endpointId: String, bytes: ByteArray): Long {
-        if (_endpoints.value[endpointId]?.state != LinkState.CONNECTED) return -1
+        if (_endpoints.value[endpointId]?.state != LinkState.CONNECTED) return Transport.NOT_SENT
         val payload = Payload.fromBytes(bytes)
         client.sendPayload(endpointId, payload)
             .addOnFailureListener { e -> MeshLog.w("sendPayload failed: ${statusOf(e)}"); inbox.trySend(TransportEvent.SendFailed(endpointId, payload.id)) }
@@ -247,10 +279,27 @@ class NearbyTransport(
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
             if (info.serviceId != SERVICE_ID) return
             MeshLog.d("found ${MeshLog.short(endpointId)}")
+            // Discovery re-reports phones we are already linked or linking with: keep that state.
+            val known = _endpoints.value[endpointId]?.state
+            if (known == LinkState.CONNECTED || known == LinkState.CONNECTING) return
             _endpoints.update { it + (endpointId to Endpoint(endpointId, info.endpointName, LinkState.FOUND, System.currentTimeMillis())) }
             inbox.trySend(TransportEvent.Found(endpointId, info.endpointName))
             attempts.remove(endpointId)
-            connect(endpointId)
+            // Both phones see each other within seconds; if both call, the calls collide (8012)
+            // over and over — 40 s lost in the field. One caller, decided the same way on both
+            // sides by the advertised names. The other waits, and calls anyway if nothing comes
+            // (one-way visibility happens).
+            if (shouldCall(info.endpointName)) connect(endpointId)
+            else {
+                retryJobs[endpointId]?.cancel()
+                retryJobs[endpointId] = scope.launch {
+                    delay(CALLEE_PATIENCE_MS + (0..1500).random())
+                    if (_endpoints.value[endpointId]?.state == LinkState.FOUND) {
+                        MeshLog.d("no call from ${MeshLog.short(endpointId)}; calling")
+                        connect(endpointId)
+                    }
+                }
+            }
         }
 
         override fun onEndpointLost(endpointId: String) {
@@ -269,6 +318,7 @@ class NearbyTransport(
                 val existing = it[endpointId]
                 it + (endpointId to Endpoint(endpointId, info.endpointName, LinkState.CONNECTING, existing?.foundAt ?: System.currentTimeMillis()))
             }
+            watchConnecting(endpointId)
             client.acceptConnection(endpointId, payloads)
         }
 
@@ -285,6 +335,7 @@ class NearbyTransport(
                 }
                 else -> {
                     MeshLog.w("connection to ${MeshLog.short(endpointId)} failed: ${result.status.statusCode}")
+                    if (_endpoints.value[endpointId]?.state == LinkState.CONNECTED) return // the other call won; keep it
                     setState(endpointId, LinkState.FOUND)
                     inbox.trySend(TransportEvent.ConnectFailed(endpointId, "status ${result.status.statusCode}"))
                     scheduleRetry(endpointId)
@@ -324,6 +375,7 @@ class NearbyTransport(
     private fun removeEndpoint(endpointId: String) {
         _endpoints.update { it - endpointId }
         retryJobs.remove(endpointId)?.cancel()
+        connectWatch.remove(endpointId)?.cancel()
     }
 
     private fun statusOf(e: Exception): Int =
@@ -332,5 +384,9 @@ class NearbyTransport(
     companion object {
         const val SERVICE_ID = "app.farhop.mesh.v2"
         private const val MAX_ATTEMPTS = 6
+        /** A healthy Nearby connection (Bluetooth, then a Wi-Fi upgrade) completes in a few seconds. */
+        private const val CONNECT_TIMEOUT_MS = 20_000L
+        /** How long the phone that should be called waits before calling itself. */
+        private const val CALLEE_PATIENCE_MS = 6_000L
     }
 }

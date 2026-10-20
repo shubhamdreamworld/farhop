@@ -41,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -81,8 +82,8 @@ fun MapScreen(container: AppContainer, onBack: () -> Unit) {
     val m = MaterialTheme.farhop
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val waypoints by container.messages.waypoints().collectAsStateWithLifecycle(initialValue = emptyList())
-    val contacts by container.messages.contacts().collectAsStateWithLifecycle(initialValue = emptyList())
+    val waypoints by remember() { container.messages.waypoints() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val contacts by remember() { container.messages.contacts() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val names = remember(contacts) { contacts.associate { it.nodeId to it.name } }
     var here by remember { mutableStateOf<Locator.Fix?>(null) }
     var pack by remember { mutableStateOf(MapPacks.current(context)) }
@@ -145,8 +146,15 @@ private fun PackMap(pack: File, dots: List<Dot>, here: Locator.Fix?) {
     }
     AndroidView(factory = { mapView.also { mv -> mv.getMapAsync { mm -> map = mm; mm.setStyle(Style.Builder().fromJson(MapPacks.styleJson(pack))) { style ->
         style.addSource(GeoJsonSource("farhop-dots", FeatureCollection.fromFeatures(emptyList())))
-        style.addLayer(CircleLayer("farhop-dots-halo", "farhop-dots").withProperties(PropertyFactory.circleRadius(14f), PropertyFactory.circleColor("#2ef2ff"), PropertyFactory.circleOpacity(0.25f)))
-        style.addLayer(CircleLayer("farhop-dots-core", "farhop-dots").withProperties(PropertyFactory.circleRadius(7f), PropertyFactory.circleColor("#2ef2ff"), PropertyFactory.circleStrokeColor("#ffffff"), PropertyFactory.circleStrokeWidth(1.5f)))
+        // Same colours as the caption and the grid view: you teal, SOS red, friends and pins amber.
+        val byKind = org.maplibre.android.style.expressions.Expression.match(
+            org.maplibre.android.style.expressions.Expression.toNumber(org.maplibre.android.style.expressions.Expression.get("kind")),
+            org.maplibre.android.style.expressions.Expression.color(android.graphics.Color.parseColor("#ffb547")),
+            org.maplibre.android.style.expressions.Expression.stop(0, org.maplibre.android.style.expressions.Expression.color(android.graphics.Color.parseColor("#2ef2ff"))),
+            org.maplibre.android.style.expressions.Expression.stop(2, org.maplibre.android.style.expressions.Expression.color(android.graphics.Color.parseColor("#ff4d5e"))),
+        )
+        style.addLayer(CircleLayer("farhop-dots-halo", "farhop-dots").withProperties(PropertyFactory.circleRadius(14f), PropertyFactory.circleColor(byKind), PropertyFactory.circleOpacity(0.25f)))
+        style.addLayer(CircleLayer("farhop-dots-core", "farhop-dots").withProperties(PropertyFactory.circleRadius(7f), PropertyFactory.circleColor(byKind), PropertyFactory.circleStrokeColor("#ffffff"), PropertyFactory.circleStrokeWidth(1.5f)))
         val centre = here?.let { LatLng(it.lat, it.lon) } ?: dots.firstOrNull()?.let { LatLng(it.lat, it.lon) }
         if (centre != null) mm.cameraPosition = CameraPosition.Builder().target(centre).zoom(13.0).build()
     } } } }, modifier = Modifier.fillMaxSize())
@@ -169,7 +177,7 @@ private fun GridMap(dots: List<Dot>, here: Locator.Fix?, signal: Color, warm: Co
         val stepPx = (step / metresPerPx).toFloat()
         var x = c.x % stepPx; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 1f); x += stepPx }
         var y = c.y % stepPx; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 1f); y += stepPx }
-        val paint = android.graphics.Paint().apply { color = ink.hashCode(); textSize = 11.sp.toPx(); isAntiAlias = true }
+        val paint = android.graphics.Paint().apply { color = ink.toArgb(); textSize = 11.sp.toPx(); isAntiAlias = true }
         // Scale bar
         drawLine(ink, Offset(16.dp.toPx(), size.height - 16.dp.toPx()), Offset(16.dp.toPx() + stepPx, size.height - 16.dp.toPx()), 3f)
         drawContext.canvas.nativeCanvas.drawText(Locator.describeDistance(step), 16.dp.toPx(), size.height - 22.dp.toPx(), paint)
