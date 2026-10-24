@@ -110,6 +110,8 @@ fun ChatScreen(
     var preparing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var viewing by remember { mutableStateOf<MediaUi?>(null) }
+    // On-device AI answers under messages (translations), by message id, kept for this run of the app.
+    val aiNotes by container.aiRequester.notes.collectAsStateWithLifecycle()
     var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val link = state.authenticatedLinks.firstOrNull { it.nodeId == contactId }
@@ -296,6 +298,14 @@ fun ChatScreen(
                         else viewing = mu
                     },
                     onDelete = { everyone -> scope.launch { container.messages.deleteMessage(msg.id, everyone) } },
+                    aiNote = aiNotes[msg.id],
+                    // Who would translate: this phone, a linked friend's phone with AI, or nobody (no menu items).
+                    aiWhere = when (val r = container.aiRequester.route(state.authenticatedLinks)) {
+                        app.farhop.ai.AiRoute.Here -> "on this phone"
+                        is app.farhop.ai.AiRoute.Friend -> "on ${r.name}'s phone"
+                        app.farhop.ai.AiRoute.Nobody -> null
+                    },
+                    onTranslate = { target -> scope.launch { container.aiRequester.translate(msg.id, VoiceText.strip(msg.body), target) } },
                 )
             }
         }
@@ -420,6 +430,11 @@ private fun Bubble(
     linked: Boolean,
     onOpenMedia: (MediaUi) -> Unit,
     onDelete: (everyone: Boolean) -> Unit,
+    aiNote: app.farhop.ai.AiNote? = null,
+    /** Where a translation would run ("on Alpha's phone"); null hides the Translate items. */
+    aiWhere: String? = null,
+    /** Translate with on-device AI (this phone or a friend's); target language in English. */
+    onTranslate: ((String) -> Unit)? = null,
 ) {
     val m = MaterialTheme.farhop
     var menu by remember { mutableStateOf(false) }
@@ -437,6 +452,18 @@ private fun Bubble(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Delete for me") }, onClick = { menu = false; onDelete(false) })
                 DropdownMenuItem(text = { Text("Delete for everyone", color = m.danger) }, onClick = { menu = false; onDelete(true) })
+                if (onTranslate != null && aiWhere != null && !isMedia) {
+                    for (lang in listOf("Hindi", "English")) DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text("Translate to $lang")
+                                // A friend's phone sees the text it translates: say whose before it goes.
+                                Text(aiWhere, style = MaterialTheme.typography.labelSmall, color = m.textFaint)
+                            }
+                        },
+                        onClick = { menu = false; onTranslate(lang) },
+                    )
+                }
             }
         Column(
             Modifier
@@ -468,6 +495,15 @@ private fun Bubble(
             } else {
                 Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             }
+            if (aiNote != null) {
+                // On-device AI answer (a translation), set apart from the message itself.
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.Top) {
+                    Text("✦", style = MaterialTheme.typography.bodyMedium, color = m.signal)
+                    Spacer(Modifier.width(6.dp))
+                    Text(aiNoteText(aiNote), style = MaterialTheme.typography.bodyMedium, color = if (aiNote is app.farhop.ai.AiNote.Failed) m.danger else m.textMuted)
+                }
+            }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End)) {
                 if (msg.outgoing) {
@@ -488,4 +524,17 @@ private fun Bubble(
         }
         }
     }
+}
+
+/** The line under a message the AI worked on: pending, the answer and who gave it, or what went wrong. */
+internal fun aiNoteText(n: app.farhop.ai.AiNote): String = when (n) {
+    is app.farhop.ai.AiNote.Working ->
+        if (n.helperName == null) "Translating on this phone…"
+        else "Asked ${n.helperName}'s phone… It answers when Farhop is open there."
+    is app.farhop.ai.AiNote.Done -> {
+        val where = n.byName?.let { "$it's phone" } ?: "this phone"
+        val model = n.model?.let { " · $it" } ?: ""
+        "${n.text}\n— translated on $where$model · ${n.ms / 100 / 10.0} s"
+    }
+    is app.farhop.ai.AiNote.Failed -> "Couldn't translate: ${n.reason}"
 }

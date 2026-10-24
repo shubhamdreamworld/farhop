@@ -24,3 +24,9 @@
 # SQLCipher loads its native library by name and uses JNI callbacks.
 -keep class net.zetetic.database.** { *; }
 -keep class net.sqlcipher.** { *; }
+
+# MediaPipe LLM Inference (downloaded on-device model): JNI and protobuf-lite reflection.
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+-keep class com.google.protobuf.** { *; }
+-dontwarn com.google.protobuf.**

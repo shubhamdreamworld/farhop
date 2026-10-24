@@ -132,6 +132,7 @@ class MeshViewModel(private val c: AppContainer) : ViewModel() {
     fun setSosListen(v: Boolean) = viewModelScope.launch { c.settings.setSosListen(v) }
     fun setFastWifi(v: Boolean) = viewModelScope.launch { c.settings.setFastWifi(v) }
     fun setSmartScan(v: Boolean) = viewModelScope.launch { c.settings.setSmartScan(v) }
+    fun setAiHelp(v: Boolean) = viewModelScope.launch { c.settings.setAiHelp(v) } // the capability change goes out by itself (AppContainer)
     fun boost() = c.engine.boost()
 
     fun keystoreLevel() = c.keystoreLevel()

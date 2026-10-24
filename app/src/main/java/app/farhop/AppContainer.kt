@@ -1,6 +1,10 @@
 package app.farhop
 
 import app.farhop.mesh.ScanLearner
+import app.farhop.ai.MeshAi
+import app.farhop.ai.AiRequester
+import app.farhop.ai.GeminiNano
+import app.farhop.ai.LocalModel
 import app.farhop.research.ResearchLog
 import android.content.Context
 import app.farhop.audio.PttEngine
@@ -27,6 +31,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import app.farhop.util.toHex
 
 /**
  * Hand-wired dependency graph. Small enough that a DI framework would add more
@@ -91,12 +98,39 @@ class AppContainer(context: Context) {
     /** Smart scanning state: a few dozen numbers, kept in plain preferences (no personal data). */
     private val learnerPrefs by lazy { app.getSharedPreferences("scan_learner", android.content.Context.MODE_PRIVATE) }
     val scanLearner by lazy { ScanLearner(learnerPrefs.getString("state", null)) }
-    val engine by lazy {
-        MeshEngine(
-            scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps(), research = research,
-            scanLearner = scanLearner, saveScanLearner = { learnerPrefs.edit().putString("state", it).apply() },
-        )
+    /** Tier A: Gemini Nano built into the phone (AICore), where it has it. */
+    val nano by lazy { GeminiNano().also { n -> scope.launch { n.refresh() } } }
+    /** Tier B: a model the user downloaded into Farhop (Settings → On-device AI). */
+    val localModel by lazy { LocalModel(app, scope) }
+    /** This phone's on-device AI, for itself and (if the user allows) for friends. */
+    val meshAi by lazy {
+        MeshAi(scope, appForeground, listOf(nano, localModel)) { answer, from, waited ->
+            research.aiServed(answer.id.toHex(), from, answer.result != null, answer.error, answer.ms, waited, answer.model, answer.tier)
+        }.also {
+            // AICore can finish installing Nano, or the user download a model, while Farhop is away.
+            scope.launch { appForeground.collect { fg -> if (fg) { nano.refresh(); localModel.refresh() } } }
+        }
     }
+    val aiRequester by lazy { AiRequester(scope, engine, meshAi, research) }
+    /** "Help friends with my phone's AI" and the tier that would answer: the capability read at every Hello. */
+    @Volatile private var aiCap: String? = null
+    private val engineLazy = lazy {
+        MeshEngine(
+            scope, identityStore, transport, db, settings, vault, mediaFiles,
+            // The AI capability is announced only when this phone has a ready model and the user shares it.
+            localCaps = { PttEngine.localCaps() + listOfNotNull(aiCap) },
+            research = research,
+            scanLearner = scanLearner, saveScanLearner = { learnerPrefs.edit().putString("state", it).apply() },
+            aiServer = { job, from, reply -> meshAi.serve(job, from, reply) },
+        ).also { e ->
+            scope.launch {
+                kotlinx.coroutines.flow.combine(settings.settings.map { it.aiHelp }, meshAi.tier) { help, tier -> if (help) MeshAi.capFor(tier) else null }
+                    .distinctUntilChanged()
+                    .collect { cap -> val changed = cap != aiCap; aiCap = cap; if (changed) e.announceCaps() }
+            }
+        }
+    }
+    val engine: MeshEngine by engineLazy
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
     val walkiePrefs by lazy { WalkiePrefs(app) }

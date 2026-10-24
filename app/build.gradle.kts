@@ -119,6 +119,8 @@ dependencies {
     implementation(libs.sqlcipher.android)
     // On-device AI (Gemini Nano via Android AICore) where the phone has it; see app.farhop.ai.
     implementation(libs.mlkit.genai.prompt)
+    // Tier B: a model downloaded into Farhop, for phones without Gemini Nano (Settings → AI).
+    implementation(libs.mediapipe.genai)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

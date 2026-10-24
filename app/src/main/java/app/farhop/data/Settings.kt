@@ -61,6 +61,8 @@ data class MeshSettings(
     val fastWifi: Boolean = false,
     /** Learn how long to rest between scans in the background from when phones actually show up (beta). */
     val smartScan: Boolean = false,
+    /** Answer friends' AI jobs (translate...) with this phone's on-device model, while Farhop is open. */
+    val aiHelp: Boolean = false,
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -88,6 +90,7 @@ class SettingsRepository(private val context: Context) {
         val sosListen = booleanPreferencesKey("sos_listen")
         val fastWifi = booleanPreferencesKey("fast_wifi")
         val smartScan = booleanPreferencesKey("smart_scan")
+        val aiHelp = booleanPreferencesKey("ai_help")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -113,6 +116,7 @@ class SettingsRepository(private val context: Context) {
             sosListen = p[K.sosListen] ?: d.sosListen,
             fastWifi = p[K.fastWifi] ?: d.fastWifi,
             smartScan = p[K.smartScan] ?: d.smartScan,
+            aiHelp = p[K.aiHelp] ?: d.aiHelp,
         )
     }
 
@@ -138,6 +142,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSosListen(v: Boolean) = context.store.edit { it[K.sosListen] = v }
     suspend fun setFastWifi(v: Boolean) = context.store.edit { it[K.fastWifi] = v }
     suspend fun setSmartScan(v: Boolean) = context.store.edit { it[K.smartScan] = v }
+    suspend fun setAiHelp(v: Boolean) = context.store.edit { it[K.aiHelp] = v }
 
     companion object {
         const val MAX_STATUS_CHARS = 60

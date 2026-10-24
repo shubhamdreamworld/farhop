@@ -169,6 +169,9 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                 }
             }
 
+            SectionLabel("On-device AI", Modifier.padding(top = 12.dp))
+            AiCard(vm, container, s.aiHelp)
+
             SectionLabel("Battery", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth()) {
                 Column {
@@ -602,6 +605,85 @@ private fun SliderRow(title: String, value: String, current: Float, range: Close
             colors = SliderDefaults.colors(thumbColor = m.signal, activeTrackColor = m.signal, inactiveTrackColor = m.surface4),
         )
     }
+}
+
+/**
+ * On-device AI: the phone's built-in model if it has one, a model downloaded into Farhop if not,
+ * and the switch that lets friends use it. Everything runs on phones, never on a server.
+ */
+@Composable
+private fun AiCard(vm: MeshViewModel, container: app.farhop.AppContainer, aiHelp: Boolean) {
+    val m = MaterialTheme.farhop
+    val nanoStatus by container.nano.status.collectAsStateWithLifecycle()
+    val local = container.localModel
+    val localStatus by local.status.collectAsStateWithLifecycle()
+    val spec by local.spec.collectAsStateWithLifecycle()
+    val progress by local.progress.collectAsStateWithLifecycle()
+    val useLocal by local.enabled.collectAsStateWithLifecycle()
+    val queued by container.meshAi.queued.collectAsStateWithLifecycle()
+    var confirmDelete by remember { mutableStateOf(false) }
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Column {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Built-in AI", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when (nanoStatus) {
+                        app.farhop.ai.AiStatus.READY -> "Gemini Nano is on this phone (${container.nano.modelName ?: "ready"}). Translations run here."
+                        app.farhop.ai.AiStatus.CHECKING -> "Checking…"
+                        app.farhop.ai.AiStatus.DOWNLOADING -> "Android is still installing Gemini Nano."
+                        else -> "This phone has no built-in AI. Download a model below, or a friend's phone can help."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = m.textMuted,
+                )
+            }
+            if (nanoStatus != app.farhop.ai.AiStatus.READY || localStatus != app.farhop.ai.AiStatus.NEEDS_DOWNLOAD) {
+                Hairline()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Farhop AI model", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "A small open model, downloaded once (the only time Farhop uses the internet), then it works offline. It runs only while Farhop is open and leaves memory a minute after the last answer.",
+                        style = MaterialTheme.typography.bodySmall, color = m.textMuted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (o in app.farhop.ai.LocalModelSpec.entries) ModeChip(o.label, o == spec) { local.choose(o) }
+                    }
+                    Text("${spec.detail} · ${spec.mb} MB · licence ${spec.licence}", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    when (localStatus) {
+                        app.farhop.ai.AiStatus.DOWNLOADING -> {
+                            androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = m.signal)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Downloading ${(progress * 100).toInt()} % of ${spec.mb} MB", style = MaterialTheme.typography.labelMedium, color = m.signal, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { local.cancelDownload() }) { Text("Cancel", color = m.danger) }
+                            }
+                        }
+                        app.farhop.ai.AiStatus.NEEDS_DOWNLOAD -> TextButton(onClick = { local.download() }) { Text("Download (${spec.mb} MB)", color = m.signal) }
+                        else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Downloaded · ${local.sizeMb(spec)} MB on this phone", style = MaterialTheme.typography.labelMedium, color = m.signal, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = m.danger) }
+                        }
+                    }
+                }
+                if (local.downloaded(spec)) {
+                    Hairline()
+                    ToggleRow("Use the downloaded model", if (nanoStatus == app.farhop.ai.AiStatus.READY) "The built-in AI answers first; this model only if it cannot." else "Translate with it on this phone.", useLocal) { local.setEnabled(it) }
+                }
+            }
+            Hairline()
+            ToggleRow(
+                "Help friends with my phone's AI",
+                "Friends linked to you can ask this phone to translate a message. Their text is read by the model here while Farhop is open, and not kept." +
+                    if (queued > 0) " $queued waiting." else "",
+                aiHelp,
+            ) { vm.setAiHelp(it) }
+        }
+    }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete the AI model?") },
+        text = { Text("${spec.label} (${local.sizeMb(spec)} MB) is removed from this phone. You can download it again later.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; local.delete(spec) }) { Text("Delete", color = m.danger) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
 }
 
 /**

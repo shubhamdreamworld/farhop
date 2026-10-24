@@ -174,6 +174,35 @@ class ResearchLog(context: Context, private val scope: CoroutineScope) {
 
     fun dropped(bundleId: String, reason: String) = log("dropped") { put("b", p(bundleId)); put("why", reason) }
 
+    /**
+     * An AI job this phone asked for. [helperNodeId] null = run on this phone. [tier]: 1 built-in
+     * model (Gemini Nano), 2 downloaded model, of this phone or of the helper as announced.
+     * Never the text, the language pair is enough.
+     */
+    fun aiRequest(jobId: String, task: Int, target: String?, chars: Int, helperNodeId: String?, tier: Int) = log("ai_request") {
+        put("job", p(jobId)); put("task", task); target?.let { put("to_lang", it) }; put("chars", chars)
+        put("local", helperNodeId == null); helperNodeId?.let { put("helper", p(it)) }; put("tier", tier)
+    }
+
+    /** Its answer: total latency [ms] as this phone saw it; the helper's own run and wait times when remote. */
+    fun aiResponse(jobId: String, helperNodeId: String?, ok: Boolean, error: String?, ms: Long, model: String?, tier: Int?, helperMs: Long?, waitedMs: Long?) = log("ai_response") {
+        put("job", p(jobId)); put("local", helperNodeId == null); helperNodeId?.let { put("helper", p(it)) }
+        put("ok", ok); error?.let { put("err", errorCode(it)) }; put("ms", ms)
+        model?.let { put("model", it) }; tier?.let { put("tier", it) }; helperMs?.let { put("helper_ms", it) }; waitedMs?.let { put("waited_ms", it) }
+    }
+
+    /** This phone answered a friend's job (or could not): run time and how long it waited for the screen. */
+    fun aiServed(jobId: String, friendNodeId: String, ok: Boolean, error: String?, ms: Long?, waitedMs: Long, model: String?, tier: Int?) = log("ai_served") {
+        put("job", p(jobId)); put("from", p(friendNodeId)); put("ok", ok); error?.let { put("err", errorCode(it)) }
+        ms?.let { put("ms", it) }; put("waited_ms", waitedMs); model?.let { put("model", it) }; tier?.let { put("tier", it) }
+    }
+
+    /** Error texts reduced to a fixed code: nothing a model or a peer wrote reaches the log. */
+    private fun errorCode(e: String): String = when (e) {
+        "busy" -> "busy"; "no on-device AI" -> "no_ai"; "not sharing AI" -> "not_sharing"; "Farhop not on screen" -> "background"
+        "took too long" -> "timeout"; "no answer" -> "empty"; "expired" -> "expired"; else -> "failed"
+    }
+
     // ---- export ---------------------------------------------------------------------------
 
     /**
@@ -279,6 +308,9 @@ class ResearchLog(context: Context, private val scope: CoroutineScope) {
               delivered  a bundle for this phone was opened (src, hops, delay_ms since creation)
               acked      the recipient's signed receipt for our bundle arrived (hops, delay_ms)
               dropped    a held bundle was evicted (why)
+              ai_request   an AI job this phone asked for (job, task, to_lang, chars, local or helper, tier 1 built-in / 2 downloaded)
+              ai_response  its answer (job, ok, err code, ms end to end, model, tier, helper_ms run time on the helper, waited_ms for its screen)
+              ai_served    a friend's job this phone answered (job, from, ok, err, ms, waited_ms, model, tier)
 
             Ids are HMAC-SHA256(study key, id) truncated to 12 bytes. Phones using the same study
             code share the pseudonym space, so files from several phones can be merged.

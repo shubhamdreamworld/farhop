@@ -1,5 +1,6 @@
 [versions]
 mlkitGenaiPrompt = "1.0.0-beta4"
+mediapipeGenai = "0.10.35"
 agp = "8.13.0"
 kotlin = "2.2.20"
 ksp = "2.2.20-2.0.3"
@@ -26,6 +27,7 @@ espresso = "3.7.0"
 
 [libraries]
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenaiPrompt" }
+mediapipe-genai = { group = "com.google.mediapipe", name = "tasks-genai", version.ref = "mediapipeGenai" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }

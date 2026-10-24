@@ -113,12 +113,16 @@ object BundleKind {
     const val CHANNEL = 15
     /** Sent right after a handshake, sealed with the new chain, so each side learns the other really holds it. */
     const val CHAIN_PING = 16
+    /** A friend asks this phone's on-device AI to do a small job (translate a message...). */
+    const val AI_REQUEST = 17
+    /** The answer to an [AI_REQUEST]. */
+    const val AI_RESPONSE = 18
 
     /** Relay and delivery order (lower first), after the spec's Emergency > Audio > Text > Media. */
     fun priority(kind: Int): Int = when (kind) {
         SOS -> 0
         ACK, REQUEST, ACCEPT, DELETE -> 1
-        TEXT, STATUS, WAYPOINT, GROUP_TEXT, GROUP_INVITE, GROUP_LEAVE, CHANNEL -> 2
+        TEXT, STATUS, WAYPOINT, GROUP_TEXT, GROUP_INVITE, GROUP_LEAVE, CHANNEL, AI_REQUEST, AI_RESPONSE -> 2
         MEDIA_META -> 2
         else -> 3
     }
@@ -183,6 +187,8 @@ class Frame(
     /** HAVE: id of a bundle the peer now holds (so we stop offering it). */
     @ByteString val have: ByteArray? = null,
     val voice: VoiceFrame? = null,
+    /** PING: the sender's capabilities now (replaces its Hello.caps for this link). Old builds ignore PING. */
+    val caps: List<String>? = null,
 )
 
 /**
@@ -313,6 +319,8 @@ data class Payload(
     val sos: SosBody? = null,
     /** WAYPOINT: a position. */
     val waypoint: Waypoint? = null,
+    /** AI_REQUEST / AI_RESPONSE: the job and, in a response, its answer. */
+    val ai: AiJob? = null,
     /** CHANNEL (inside the channel ciphertext): nothing extra; `text` carries the message. */
 )
 
@@ -448,3 +456,52 @@ class ContactCard(
     @ByteString val dhPub: ByteArray,
     @ByteString val kemHash: ByteArray? = null,
 )
+
+/**
+ * A small job for an on-device AI, this phone's or a friend's ("inference as a mesh service").
+ * [id] pairs the response with the request. In a response, [result] or [error] is set, plus what
+ * ran it. Optional in [Payload]: builds without it ignore the key (CBOR, ignoreUnknownKeys).
+ */
+@Serializable
+class AiJob(
+    @ByteString val id: ByteArray,
+    val task: Int,
+    val text: String,
+    /** TRANSLATE: the target language, in English ("Hindi"). One of [LANGUAGES]. */
+    val target: String? = null,
+    val result: String? = null,
+    val error: String? = null,
+    /** Which model answered (e.g. "nano-v4-fast") and how long it ran on the helper. */
+    val model: String? = null,
+    val ms: Long? = null,
+    /** What kind of model answered: [TIER_BUILT_IN] or [TIER_DOWNLOADED]. */
+    val tier: Int? = null,
+    /** How long the request waited on the helper for Farhop to be on screen. */
+    val waitedMs: Long? = null,
+) {
+    /** A request a helper will run: known task, sane id, short text, a target language it knows. */
+    fun isServable(): Boolean =
+        id.size in 4..16 && text.isNotBlank() && text.length <= MAX_TEXT &&
+            when (task) {
+                TRANSLATE -> target in LANGUAGES
+                EXPLAIN, SUMMARIZE -> target == null
+                else -> false
+            }
+
+    companion object {
+        const val TRANSLATE = 1
+        const val EXPLAIN = 2
+        const val SUMMARIZE = 3
+        /** Longest text accepted in a job: keeps bundles small and prompts inside the model's window. */
+        const val MAX_TEXT = 2_000
+        /** Target languages a helper accepts (the prompt is built from these words, nothing else). */
+        val LANGUAGES = setOf("Hindi", "English")
+        /** Built into the phone (Gemini Nano through AICore): capability "ai1". */
+        const val TIER_BUILT_IN = 1
+        /** A model downloaded into Farhop (MediaPipe LLM Inference): capability "ai2". */
+        const val TIER_DOWNLOADED = 2
+
+        fun answer(job: AiJob, result: String? = null, error: String? = null, model: String? = null, ms: Long? = null, tier: Int? = null, waitedMs: Long? = null) =
+            AiJob(job.id, job.task, "", job.target, result, error, model, ms, tier, waitedMs)
+    }
+}

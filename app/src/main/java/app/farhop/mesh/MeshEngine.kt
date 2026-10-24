@@ -147,13 +147,19 @@ class MeshEngine(
     /** Encrypted photo / clip storage. */
     val files: MediaFiles,
     /** What we announce in Hello.caps; PCM is always included. */
-    private val localCaps: List<String> = listOf(VoiceCodec.CAP_PCM16),
+    /** Read at every Hello, so capabilities that change (on-device AI) are announced fresh. */
+    private val localCaps: () -> List<String> = { listOf(VoiceCodec.CAP_PCM16) },
     /** Opt-in research log (Settings → Research mode); every call is a no-op while it is off. */
     private val research: app.farhop.research.ResearchLog? = null,
     /** Smart scanning (Settings → Battery); used only while the setting is on. */
     private val scanLearner: ScanLearner? = null,
     /** Persists [scanLearner]'s state every few windows. */
     private val saveScanLearner: (String) -> Unit = {},
+    /**
+     * Hands a mutual friend's AI job (with their node id) to this phone's model; the callback
+     * sends the answer back. Null = this phone never helps.
+     */
+    private val aiServer: ((app.farhop.protocol.AiJob, String, suspend (app.farhop.protocol.AiJob) -> Unit) -> Unit)? = null,
 ) {
     private val chains = SessionChains(db.chains(), storageCipher)
 
@@ -180,6 +186,8 @@ class MeshEngine(
         /** The peer called us by our own card (they scanned it), so we answer even when hidden. */
         var introduced = false
         var hello: HelloBody? = null
+        /** Capabilities the peer announced after its Hello (PING); replace [HelloBody.caps]. */
+        var capsNow: List<String>? = null
         var theirHelloBytes: ByteArray? = null
         var authenticated = false
         var anonymous = false
@@ -243,6 +251,10 @@ class MeshEngine(
 
     private val _voice = MutableSharedFlow<IncomingVoice>(extraBufferCapacity = 512)
     val voice: SharedFlow<IncomingVoice> = _voice
+
+    /** Answers from friends' on-device AI: (their node id, the job with its result or error). */
+    private val _aiResponses = MutableSharedFlow<Pair<String, app.farhop.protocol.AiJob>>(extraBufferCapacity = 32)
+    val aiResponses: SharedFlow<Pair<String, app.farhop.protocol.AiJob>> = _aiResponses
 
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val errors: SharedFlow<String> = _errors
@@ -542,7 +554,7 @@ class MeshEngine(
             FrameType.BUNDLE -> if (link.ready) frame.bundle?.let { onBundle(me, link, it) }
             FrameType.HAVE -> if (link.ready) frame.have?.let { onHave(link, it) }
             FrameType.VOICE -> if (link.authenticated && link.friend) frame.voice?.let { onVoice(link, it) }
-            FrameType.PING -> Unit
+            FrameType.PING -> if (link.authenticated) frame.caps?.let { onCaps(link, it) }
         }
     }
 
@@ -641,7 +653,7 @@ class MeshEngine(
         ephPub = link.myEph.pub,
         name = me.name.take(MAX_NAME_CHARS),
         relay = settings.relayEnabled,
-        caps = (localCaps + VoiceCodec.CAP_PCM16).distinct(),
+        caps = announcedCaps(),
         status = if (withStatus) settings.statusText.take(SettingsRepository.MAX_STATUS_CHARS) else "",
     )
 
@@ -1304,6 +1316,22 @@ class MeshEngine(
                 _incoming.tryEmit(IncomingMessage(senderId, c.name, id, IncomingKind.MESSAGE))
                 sendAck(me, c.target(), bundle)
             }
+            BundleKind.AI_REQUEST -> {
+                // Mutual friends only: a stranger can never put work on this phone's model.
+                if (!aiAllowed(existing)) { MeshLog.w("AI job from non-friend ${MeshLog.short(senderId)} dropped"); return }
+                val c = existing!!
+                val job = payload.ai ?: return
+                val server = aiServer.takeIf { settingsRepo.current().aiHelp }
+                when {
+                    !job.isServable() -> sendAi(c.nodeId, BundleKind.AI_RESPONSE, app.farhop.protocol.AiJob.answer(job, error = "not a job this phone does"))
+                    server == null -> sendAi(c.nodeId, BundleKind.AI_RESPONSE, app.farhop.protocol.AiJob.answer(job, error = app.farhop.ai.MeshAi.ERR_NOT_SHARING))
+                    else -> server(job, c.nodeId) { answer -> sendAi(c.nodeId, BundleKind.AI_RESPONSE, answer) }
+                }
+            }
+            BundleKind.AI_RESPONSE -> {
+                if (!aiAllowed(existing)) return
+                payload.ai?.let { _aiResponses.tryEmit(senderId to it) }
+            }
             BundleKind.ACK -> {
                 // Only the bundle's destination can mark it delivered.
                 val acked = payload.ackOf?.toHex() ?: return
@@ -1629,6 +1657,39 @@ class MeshEngine(
     /** Distress received, for the service to sound the alarm and for the SOS screen. */
     private val _sos = MutableSharedFlow<SosEventEntity>(extraBufferCapacity = 16)
     val sos: SharedFlow<SosEventEntity> = _sos
+
+    /**
+     * An AI job to (or answer for) a mutual friend, sealed for them alone, one copy (it is for
+     * them, nobody else needs to carry spares). A request may wait hours for the helper to open
+     * Farhop (models run only on screen), so it lives [AI_TTL_MS].
+     */
+    suspend fun sendAi(contactId: String, kind: Int, job: app.farhop.protocol.AiJob): Boolean {
+        val me = identityStore.current ?: return false
+        val c = db.contacts().get(contactId)?.takeIf { aiAllowed(it) } ?: return false
+        val settings = settingsRepo.current()
+        val b = seal(me, c.target(), kind, Payload(senderSignPub = me.signPub, senderName = me.name, ai = job), settings, copies = 1, ttlMillis = AI_TTL_MS) ?: return false
+        storeBundle(b, BundleOrigin.LOCAL, receivedFrom = null)
+        post { pushToAllLinks() }
+        return true
+    }
+
+    /**
+     * Our capabilities changed (on-device AI turned on or off, a model downloaded): tell every
+     * identified link now with a PING, which builds that predate it ignore, instead of relinking.
+     */
+    fun announceCaps() = post {
+        val caps = announcedCaps()
+        val targets = linksMutex.withLock { linkMap.values.filter { it.authenticated }.toList() }
+        targets.forEach { send(it, Frame(t = FrameType.PING, caps = caps)) }
+    }
+
+    /** What this phone announces in Hello and PING right now. */
+    fun announcedCaps(): List<String> = (localCaps() + VoiceCodec.CAP_PCM16).distinct()
+
+    private suspend fun onCaps(link: Link, caps: List<String>) {
+        link.capsNow = sanitizeCaps(caps)
+        linksMutex.withLock { publishLinks() }
+    }
 
     /**
      * Two tiers at once: a sealed parcel to every friend (full detail, many
@@ -1989,7 +2050,7 @@ class MeshEngine(
             snapshot[l.endpointId] = LinkInfo(
                 endpointId = l.endpointId, endpointName = l.endpointName, nodeId = l.nodeId, peerName = contactName,
                 authenticated = l.authenticated, anonymous = l.anonymous, peerRelays = l.peerRelays, connectedAt = l.connectedAt,
-                bundlesSent = l.sent, bundlesReceived = l.received, peerCaps = l.hello?.caps ?: emptyList(),
+                bundlesSent = l.sent, bundlesReceived = l.received, peerCaps = l.capsNow ?: l.hello?.caps ?: emptyList(),
                 matchedContact = l.matched != null, friend = l.friend,
             )
         }
@@ -2022,6 +2083,8 @@ class MeshEngine(
         private const val TRUSTED_SOURCE_BUNDLES = 200
         private const val UNTRUSTED_SOURCE_BUNDLES = 20
         private const val CONTROL_COPIES = 2
+        /** An AI request waits this long for the helper to open Farhop. */
+        const val AI_TTL_MS = 6L * 60 * 60 * 1000
         private const val REPROBE_REPLY_GAP_MS = 3_000L
         /** How long an unidentified, non-relay link may wait for the peer to recognise us. */
         private const val HANDSHAKE_GRACE_MS = 6_000L
@@ -2043,6 +2106,13 @@ class MeshEngine(
         private const val SETTLED_RETENTION_MS = 15L * 24 * 60 * 60 * 1000
         private const val ENCOUNTER_RETENTION_MS = 7L * 24 * 60 * 60 * 1000
         private const val HANDOFF_RETENTION_MS = 15L * 24 * 60 * 60 * 1000
+
+        /** Who may ask this phone's AI, or answer our asks: mutual friends, never blocked ones. */
+        fun aiAllowed(c: ContactEntity?): Boolean = c != null && c.mutual && !c.blocked
+
+        /** A peer's capability list as we keep it: a few short tokens, nothing else. */
+        fun sanitizeCaps(caps: List<String>): List<String> =
+            caps.asSequence().filter { it.length in 1..32 && it.all { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' } }.distinct().take(16).toList()
 
         fun hueOf(nodeId: String): Float = (nodeId.take(4).toInt(16) % 360).toFloat()
     }
