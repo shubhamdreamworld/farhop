@@ -4,4 +4,6 @@
     <cache-path name="share" path="share/" />
     <!-- Where the camera app writes a photo or clip before Farhop shrinks and encrypts it. -->
     <cache-path name="capture" path="capture/" />
+    <!-- A research-mode export the user chose to share (Settings → Research mode). -->
+    <cache-path name="research" path="research/" />
 </paths>

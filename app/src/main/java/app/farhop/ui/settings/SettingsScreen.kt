@@ -258,6 +258,7 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                         )
                     }
                 }
+                ResearchCard(container, state.identity?.nodeIdHex)
             }
 
             SectionLabel("About", Modifier.padding(top = 12.dp))
@@ -594,4 +595,96 @@ private fun SliderRow(title: String, value: String, current: Float, range: Close
             colors = SliderDefaults.colors(thumbColor = m.signal, activeTrackColor = m.signal, inactiveTrackColor = m.surface4),
         )
     }
+}
+
+/**
+ * Research mode: an opt-in log of link, routing and battery events for mesh research
+ * (no message content, names or locations; ids are pseudonyms). Export is a zip the user
+ * shares on purpose; nothing is ever sent automatically.
+ */
+@Composable
+private fun ResearchCard(container: app.farhop.AppContainer, selfNodeId: String?) {
+    val m = MaterialTheme.farhop
+    val research = container.research
+    val enabled by research.enabled.collectAsStateWithLifecycle()
+    val code by research.studyCode.collectAsStateWithLifecycle()
+    val stats by research.stats.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf(false) }
+    var editingCode by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Column {
+            ToggleRow(
+                "Research mode",
+                "Keep a private log of how the mesh behaves (links, routing, battery) to help research. No messages, names or places. Stays on this phone until you export it.",
+                enabled,
+            ) { on -> if (on) asking = true else research.setEnabled(false) }
+            if (enabled || stats.events > 0) {
+                Hairline()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${"%,d".format(stats.events)} events · ${formatBytes(stats.bytes)}", style = MaterialTheme.typography.bodyMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Study code", style = MaterialTheme.typography.titleSmall)
+                            Text("$code · phones in the same study use the same code so their logs line up", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                        }
+                        TextButton(onClick = { editingCode = true }) { Text("Change", color = m.signal) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled = stats.events > 0, onClick = {
+                            scope.launch {
+                                val zip = research.export(selfNodeId)
+                                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", zip)
+                                val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                    .setType("application/zip")
+                                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                runCatching { context.startActivity(android.content.Intent.createChooser(send, "Export research log")) }
+                            }
+                        }) { Text("Export", color = m.signal) }
+                        TextButton(enabled = stats.events > 0, onClick = { confirmDelete = true }) { Text("Delete log", color = m.danger) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Turn on research mode?") },
+        text = {
+            Text(
+                "Farhop will record when links open and close, which messages were handed on and delivered (sizes and timing only), scan settings and battery level.\n\n" +
+                    "It never records message text, photos, names, keys or your location, and every phone id is replaced by a code.\n\n" +
+                    "The log stays on this phone. It only leaves if you tap Export and share it yourself. You can delete it any time.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { asking = false; research.setEnabled(true) }) { Text("Turn on", color = m.signal) } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
+    if (editingCode) {
+        var value by remember { mutableStateOf(code) }
+        AlertDialog(
+            onDismissRequest = { editingCode = false },
+            title = { Text("Study code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Use the code your study gave you. Phones with the same code produce matching codes for each other, so their logs can be merged.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    OutlinedTextField(value = value, onValueChange = { if (it.length <= 32) value = it }, singleLine = true)
+                }
+            },
+            confirmButton = { TextButton(enabled = value.trim().length >= 4, onClick = { research.setStudyCode(value); editingCode = false }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editingCode = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete the research log?") },
+        text = { Text("All recorded events on this phone are deleted. Research mode stays as it is.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; research.deleteAll() }) { Text("Delete", color = m.danger) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
 }

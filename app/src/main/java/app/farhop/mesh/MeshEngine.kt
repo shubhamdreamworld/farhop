@@ -148,6 +148,8 @@ class MeshEngine(
     val files: MediaFiles,
     /** What we announce in Hello.caps; PCM is always included. */
     private val localCaps: List<String> = listOf(VoiceCodec.CAP_PCM16),
+    /** Opt-in research log (Settings → Research mode); every call is a no-op while it is off. */
+    private val research: app.farhop.research.ResearchLog? = null,
 ) {
     private val chains = SessionChains(db.chains(), storageCipher)
 
@@ -220,7 +222,7 @@ class MeshEngine(
     private var generation = 0
 
     /** A payload handed to the radio whose fate (Sent / SendFailed) decides the handoff record. */
-    private class PendingSend(val bundleId: String, val endpointId: String, val peerKey: String, val toDestination: Boolean, val local: Boolean)
+    private class PendingSend(val bundleId: String, val endpointId: String, val peerKey: String, val toDestination: Boolean, val local: Boolean, val copies: Int = 0, val hops: Int = 0)
     private val pendingSends = HashMap<Long, PendingSend>()
 
     /** UI-originated work that must not race the event loop runs through here. */
@@ -255,6 +257,10 @@ class MeshEngine(
     @Volatile private var foundSinceWindowStart = 0
     @Volatile private var emptyCycles = 0
     @Volatile private var lastNameEpoch = -1L
+    // Research mode bookkeeping.
+    @Volatile private var batteryKnown = false
+    private var lastLoggedSchedule: PowerPolicy.Schedule? = null
+    private var lastLoggedTier: PowerPolicy.Tier? = null
 
     private var eventJob: Job? = null
     private var maintenanceJob: Job? = null
@@ -285,6 +291,7 @@ class MeshEngine(
         }
         lastNameEpoch = Presence.epoch()
         transport.start(randomName())
+        research?.self(me.nodeIdHex)
         MeshLog.d("engine started as ${MeshLog.short(me.nodeIdHex)}")
     }
 
@@ -312,7 +319,12 @@ class MeshEngine(
 
     /** Called by the service whenever battery, screen or foreground state changes. */
     fun updatePower(update: (PowerPolicy.Inputs) -> PowerPolicy.Inputs) {
+        val before = powerInputs.value
         powerInputs.update(update)
+        val now = powerInputs.value
+        // The inputs start with a placeholder battery level; research samples wait for a real reading.
+        if (now.batteryPercent != before.batteryPercent || now.charging != before.charging) batteryKnown = true
+        if (batteryKnown) research?.power(now.batteryPercent, now.charging, now.screenOn, now.foreground)
     }
 
     /** "Reachable now" for ten minutes: continuous scanning regardless of tier. */
@@ -354,6 +366,11 @@ class MeshEngine(
             val inputs = powerInputs.value.copy(now = System.currentTimeMillis(), mode = settingsRepo.current().powerMode)
             val tier = PowerPolicy.tier(inputs)
             val sched = PowerPolicy.schedule(tier, emptyCycles)
+            // Research: each duty-cycle window, and continuous / advertise-only only when they start.
+            if (research != null && (!sched.continuous && !sched.advertiseOnly || sched != lastLoggedSchedule || tier != lastLoggedTier)) {
+                research.scanWindow(tier.name, sched.onMs, sched.offMs, sched.continuous, sched.advertiseOnly, emptyCycles)
+                lastLoggedSchedule = sched; lastLoggedTier = tier
+            }
             _powerTier.value = tier
             _schedule.value = sched
             transport.setLowPower(tier != PowerPolicy.Tier.ACTIVE)
@@ -394,7 +411,7 @@ class MeshEngine(
     private suspend fun handle(event: TransportEvent) {
         val me = identityStore.current ?: return
         when (event) {
-            is TransportEvent.Found -> { foundSinceWindowStart++; emptyCycles = 0 }
+            is TransportEvent.Found -> { foundSinceWindowStart++; emptyCycles = 0; research?.found() }
             is TransportEvent.Connected -> onConnected(me, event)
             is TransportEvent.Disconnected -> onDisconnected(event.endpointId)
             is TransportEvent.Data -> onData(me, event)
@@ -407,6 +424,7 @@ class MeshEngine(
 
     private suspend fun onConnected(me: LocalIdentity, e: TransportEvent.Connected) {
         val link = Link(e.endpointId, e.name, System.currentTimeMillis(), gen = generation)
+        research?.linkUp(e.endpointId)
         linksMutex.withLock {
             linkMap[e.endpointId] = link
             publishLinks()
@@ -458,6 +476,7 @@ class MeshEngine(
         val gone = linksMutex.withLock {
             linkMap.remove(endpointId)?.also { recordEncounter(it) }.also { publishLinks() }
         }
+        gone?.let { research?.linkDown(it.endpointId, it.nodeId, System.currentTimeMillis() - it.connectedAt, it.sent, it.received, it.authenticated) }
         // Whatever was still on the radio for that link is unconfirmed: it will be offered again.
         pendingSends.values.removeAll { it.endpointId == endpointId }
         // So is what the radio delivered but the peer never acknowledged: next link, it goes again.
@@ -712,6 +731,7 @@ class MeshEngine(
         link.talkBase = LinkAuth.talkIdBase(me, hello.signPub)
         link.peerTalkBase = link.talkBase xor Int.MIN_VALUE
         link.friend = contact.mutual
+        research?.linkAuth(link.endpointId, contact.nodeId, link.friend, System.currentTimeMillis() - link.connectedAt)
         chains.establish(contact.nodeId, secrets.root)
         linksMutex.withLock { publishLinks() }
         MeshLog.d("link ${MeshLog.short(link.endpointId)} authenticated as ${MeshLog.short(contact.nodeId)}")
@@ -745,6 +765,7 @@ class MeshEngine(
         // Bundles may flow anonymously from now on; an identified handshake already under way
         // (their Hello arrived, our AUTH is out) keeps going and upgrades the link when it completes.
         link.anonymous = true
+        research?.linkAnonymous(link.endpointId)
         sendRelayHello(link)
         linksMutex.withLock { publishLinks() }
         MeshLog.d("link ${MeshLog.short(link.endpointId)} is relay-only")
@@ -986,6 +1007,9 @@ class MeshEngine(
                 priority = BundleKind.priority(bundle.h.kind),
             ),
         )
+        if (origin == BundleOrigin.LOCAL) research?.bundleCreated(
+            bundle.h.id.toHex(), bundle.h.dst.toHex(), bundle.h.kind, bytes.size, bundle.copies, bundle.h.expires - bundle.h.created, bundle.h.maxHops,
+        )
         // A peer's sketch only covers what we held when it arrived: anything stored since is new
         // to every open link. Without this a room message or a carried bundle written while two
         // phones stay linked would wait for the next reconnect. The relay query still skips the
@@ -1055,11 +1079,12 @@ class MeshEngine(
             // To the recipient itself: the handoff is recorded only once the radio confirms delivery
             // (or the peer says HAVE). A link that drops mid-burst must re-offer, not forget.
             link.offered += b.id
-            pendingSends[payloadId] = PendingSend(b.id, link.endpointId, link.peerKey, toDestination = true, local = b.origin == BundleOrigin.LOCAL)
+            pendingSends[payloadId] = PendingSend(b.id, link.endpointId, link.peerKey, toDestination = true, local = b.origin == BundleOrigin.LOCAL, copies = give, hops = bundle.hops)
             db.bundles().bumpForward(b.id)
         } else {
             // Spray copies are best effort: the split is final the moment they leave.
             db.handoffs().insert(HandoffEntity(b.id, link.peerKey, System.currentTimeMillis(), false))
+            research?.handoff(b.id, link.peerKey, toDestination = false, copiesGiven = give, hops = bundle.hops, confirmed = false)
             val kept = Bundle(bundle.h, bundle.hops, keep, bundle.eph, bundle.ct, bundle.sig)
             db.bundles().afterHandoff(b.id, keep, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = kept)))
             if (b.origin == BundleOrigin.LOCAL) advanceMessageFor(b.id, MessageState.RELAYED)
@@ -1074,6 +1099,7 @@ class MeshEngine(
         val link = linksMutex.withLock { linkMap[p.endpointId] }
         link?.offered?.remove(p.bundleId)
         db.handoffs().insert(HandoffEntity(p.bundleId, p.peerKey, System.currentTimeMillis(), p.toDestination))
+        research?.handoff(p.bundleId, p.peerKey, p.toDestination, p.copies, p.hops, confirmed = true)
         if (p.local) advanceMessageFor(p.bundleId, MessageState.SENT_TO_PEER)
     }
 
@@ -1105,10 +1131,13 @@ class MeshEngine(
         val id = bundle.h.id.toHex()
         link.received++
         if (db.bundles().exists(id)) {
+            research?.received(id, peerKey, bundle.hops, bundle.h.kind, bundle.ct.size, forMe = false, duplicate = true, carried = false)
             sendHave(link, bundle.h.id); return
         }
 
         if (bundle.h.dst.contentEquals(me.nodeId)) {
+            research?.received(id, peerKey, bundle.hops, bundle.h.kind, bundle.ct.size, forMe = true, duplicate = false, carried = false)
+            research?.delivered(id, bundle.h.src.toHex(), bundle.hops, bundle.h.created)
             val chainKey = bundle.h.chain?.let { chains.opening(it, bundle.h.period) }
             val payload = BundleCodec.open(me, bundle) { _, _ -> chainKey }
             if (payload == null) {
@@ -1133,8 +1162,10 @@ class MeshEngine(
         }
 
         val settings = settingsRepo.current()
-        if (!settings.relayEnabled) return
-        if (bundle.hops + 1 > bundle.h.maxHops) return
+        // Research: arrivals this phone will not carry (relay off, hop limit, quotas) are still contacts that happened.
+        val logNotCarried = { research?.received(id, peerKey, bundle.hops, bundle.h.kind, bundle.ct.size, forMe = false, duplicate = false, carried = false) }
+        if (!settings.relayEnabled) { logNotCarried(); return }
+        if (bundle.hops + 1 > bundle.h.maxHops) { logNotCarried(); return }
         val size = bundle.ct.size + 448
         val srcId = bundle.h.src.toHex()
         val trusted = db.contacts().trustedIds()
@@ -1153,6 +1184,7 @@ class MeshEngine(
         if (!makeRoom(size, settings.storageQuotaBytes, trustedOrPlaceholder)) return
         val carried = Bundle(bundle.h, bundle.hops + 1, bundle.copies, bundle.eph, bundle.ct, bundle.sig)
         storeBundle(carried, BundleOrigin.RELAY, receivedFrom = peerKey)
+        research?.received(id, peerKey, bundle.hops, bundle.h.kind, bundle.ct.size, forMe = false, duplicate = false, carried = true)
         sendHave(link, bundle.h.id)
         linksMutex.withLock { publishLinks() }
         val others = linksMutex.withLock { linkMap.values.filter { it.ready && it !== link }.toList() }
@@ -1164,6 +1196,7 @@ class MeshEngine(
         if (held + size <= quota) return true
         for (old in db.bundles().evictionCandidates(trusted, 50)) {
             db.bundles().delete(old.id)
+            research?.dropped(old.id, "evicted")
             held -= old.sizeBytes
             if (held + size <= quota) return true
         }
@@ -1241,12 +1274,14 @@ class MeshEngine(
                 db.bundles().get(acked)?.let { e -> Wire.decode(e.bytes)?.bundle?.h?.chain?.let { chains.confirm(it) } }
                 if (own != null) {
                     if (own.contactId != senderId || !own.outgoing) return
+                    research?.acked(acked, payload.hops, db.bundles().get(acked)?.createdAt)
                     db.bundles().setState(acked, BundleState.DELIVERED)
                     db.messages().setDelivered(acked, MessageState.DELIVERED, now)
                     payload.hops?.let { if (it in 0..BundleCodec.MAX_HOPS_CAP) db.messages().setDeliveredHops(acked, it) }
                 } else {
                     val d = db.groups().delivery(acked) ?: return
                     if (d.memberId != senderId) return
+                    research?.acked(acked, payload.hops, db.bundles().get(acked)?.createdAt)
                     db.bundles().setState(acked, BundleState.DELIVERED)
                     if (db.groups().markDelivered(acked) > 0) {
                         db.messages().bumpDelivered(d.messageId)

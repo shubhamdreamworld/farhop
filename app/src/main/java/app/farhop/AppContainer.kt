@@ -1,5 +1,6 @@
 package app.farhop
 
+import app.farhop.research.ResearchLog
 import android.content.Context
 import app.farhop.audio.PttEngine
 import app.farhop.audio.Transcriber
@@ -84,7 +85,9 @@ class AppContainer(context: Context) {
     /** Watches radios, permissions and Nearby failures; restarts the radio by itself where it can. */
     val doctor by lazy { NetworkDoctor(app, scope, transport, wantsBackground = { settings.current().meshAutoStart }) }
     val mediaFiles by lazy { MediaFiles(app, vault) }
-    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps()) }
+    /** Opt-in research log (Settings → Research mode). */
+    val research by lazy { ResearchLog(app, scope) }
+    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps(), research = research) }
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
     val walkiePrefs by lazy { WalkiePrefs(app) }
