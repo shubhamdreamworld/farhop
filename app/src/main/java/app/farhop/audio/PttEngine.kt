@@ -116,6 +116,11 @@ class PttEngine(
     private var receiveCodec: AudioCodec? = null
     @Volatile private var lastFrameAt = 0L
     private var receivingTalk: Int? = null
+    /** Recently ended bursts (talk ids are random per burst): their late frames are dropped. */
+    private val endedTalks = ArrayDeque<Int>()
+    /** Audio frames played from the current burst, and the count END said to expect (if it came early). */
+    private var framesThisTalk = 0L
+    private var endAtFrames: Long? = null
     private var focusRequest: AudioFocusRequest? = null
 
     private val replay = ReplayBuffer()
@@ -389,10 +394,21 @@ class PttEngine(
 
     private fun onFrame(frame: IncomingVoice) {
         if (_state.value.mode == Mode.TALKING || _state.value.mode == Mode.RECORDING) return // half duplex: ignore while we talk
+        // The END marker can overtake the last audio frames (seen on two real phones while Nearby
+        // moved a link to Wi-Fi). So END only closes the burst once the frames before it are in, or
+        // the usual silence timeout passes; frames that arrive after a burst closed are stragglers,
+        // never a new transmission (that used to leave the listener "busy" after the talker let go).
+        if (frame.talk in endedTalks) return
         lastFrameAt = System.currentTimeMillis()
         quality.onFrame(frame.seq, first = frame.flags and MeshEngine.VOICE_FLAG_START != 0, now = lastFrameAt)
         if (frame.flags and MeshEngine.VOICE_FLAG_END != 0) {
-            if (receivingTalk == frame.talk) stopReceiving()
+            if (receivingTalk == frame.talk && framesThisTalk < frame.seq) {
+                endAtFrames = frame.seq // frames 0 until seq are still on their way
+            } else if (receivingTalk == frame.talk) {
+                stopReceiving()
+            } else {
+                markEnded(frame.talk) // END before any audio: its frames, if any, are stragglers
+            }
             return
         }
         if (receivingTalk != frame.talk) {
@@ -426,6 +442,13 @@ class PttEngine(
         replay.append(pcm)
         t.write(pcm, 0, pcm.size)
         _state.value = _state.value.copy(level = rms(pcm, pcm.size), framesReceived = _state.value.framesReceived + 1)
+        framesThisTalk++
+        endAtFrames?.let { if (framesThisTalk >= it) stopReceiving() } // the late tail is in: now the burst is over
+    }
+
+    private fun markEnded(talk: Int) {
+        endedTalks.addLast(talk)
+        while (endedTalks.size > ENDED_TALKS_KEPT) endedTalks.removeFirst()
     }
 
     private fun openReceiveCodec(codecId: Int): AudioCodec? = when (codecId) {
@@ -463,7 +486,10 @@ class PttEngine(
     }
 
     private fun stopReceiving() {
+        receivingTalk?.let { markEnded(it) }
         receivingTalk = null
+        framesThisTalk = 0
+        endAtFrames = null
         track?.let { runCatching { it.stop(); it.flush(); it.release() } }
         track = null
         receiveCodec?.let { runCatching { it.close() } }
@@ -589,6 +615,7 @@ class PttEngine(
         const val FRAME_BYTES = SAMPLE_RATE * FRAME_MS / 1000 * 2
         private const val JITTER_FRAMES = 6
         private const val RECEIVE_TIMEOUT_MS = 700L
+        private const val ENDED_TALKS_KEPT = 16
         /** After a VOX segment ends, keep the gate shut this long so the beep and speaker tail do not reopen it. */
         private const val VOX_HOLDOFF_MS = 500L
         /** A tap shorter than this is a mis-press, not speech. */

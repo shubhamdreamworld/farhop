@@ -1079,8 +1079,12 @@ class MeshEngine(
                 if (lacks.isEmpty()) emptyList() else lacks.take(MAX_SKETCH_QUERY).chunked(400).flatMap { db.bundles().forRelayIn(peerKey, now, it, budget) }.take(budget)
             } else db.bundles().forRelay(peerKey, now, budget)
             for (b in candidates) {
+                if (b.id in link.offered) continue // already on the radio to this peer
                 if (lacks == null && link.peerHave?.mightContain(b.id.hexToBytes()) == true) continue
-                if (link.anonymous && db.handoffs().anonymousCountFor(b.id) >= MAX_ANON_HANDOFFS) continue
+                if (link.anonymous) {
+                    val inFlight = pendingSends.values.count { it.bundleId == b.id && it.peerKey.startsWith("anon:") }
+                    if (db.handoffs().anonymousCountFor(b.id) + inFlight >= MAX_ANON_HANDOFFS) continue
+                }
                 if (offer(link, b, toDestination = false)) lacks?.remove(b.id)
             }
         }
@@ -1094,7 +1098,6 @@ class MeshEngine(
             link.anonymous -> 1
             else -> bundle.copies / 2
         }
-        val keep = if (toDestination) bundle.copies else (bundle.copies - give).coerceAtLeast(1)
         if (!toDestination && give < 1) return false
         val outgoing = Bundle(bundle.h, bundle.hops, give, bundle.eph, bundle.ct, bundle.sig)
         val payloadId = transport.send(link.endpointId, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = outgoing)))
@@ -1108,25 +1111,34 @@ class MeshEngine(
             pendingSends[payloadId] = PendingSend(b.id, link.endpointId, link.peerKey, toDestination = true, local = b.origin == BundleOrigin.LOCAL, copies = give, hops = bundle.hops)
             db.bundles().bumpForward(b.id)
         } else {
-            // Spray copies are best effort: the split is final the moment they leave.
-            db.handoffs().insert(HandoffEntity(b.id, link.peerKey, System.currentTimeMillis(), false))
-            research?.handoff(b.id, link.peerKey, toDestination = false, copiesGiven = give, hops = bundle.hops, confirmed = false)
-            val kept = Bundle(bundle.h, bundle.hops, keep, bundle.eph, bundle.ct, bundle.sig)
-            db.bundles().afterHandoff(b.id, keep, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = kept)))
-            if (b.origin == BundleOrigin.LOCAL) advanceMessageFor(b.id, MessageState.RELAYED)
+            // Spray copies too are only handed over once the radio confirms (see [onSent]). A copy
+            // sent into a link that drops before delivery used to count as given and was never
+            // offered to that peer again; for room messages (always sprayed) that meant loss.
+            link.offered += b.id
+            pendingSends[payloadId] = PendingSend(b.id, link.endpointId, link.peerKey, toDestination = false, local = b.origin == BundleOrigin.LOCAL, copies = give, hops = bundle.hops)
         }
         linksMutex.withLock { publishLinks() }
         return true
     }
 
-    /** The radio delivered a payload: now the destination handoff is real. */
+    /** The radio delivered a payload: now the handoff is real (and a spray copy's split is final). */
     private suspend fun onSent(payloadId: Long) {
         val p = pendingSends.remove(payloadId) ?: return
         val link = linksMutex.withLock { linkMap[p.endpointId] }
         link?.offered?.remove(p.bundleId)
         db.handoffs().insert(HandoffEntity(p.bundleId, p.peerKey, System.currentTimeMillis(), p.toDestination))
         research?.handoff(p.bundleId, p.peerKey, p.toDestination, p.copies, p.hops, confirmed = true)
-        if (p.local) advanceMessageFor(p.bundleId, MessageState.SENT_TO_PEER)
+        if (p.toDestination) {
+            if (p.local) advanceMessageFor(p.bundleId, MessageState.SENT_TO_PEER)
+            return
+        }
+        // Spray: keep the other half of the copies (re-read: another link may have split it meanwhile).
+        val held = db.bundles().get(p.bundleId) ?: return
+        val bundle = Wire.decode(held.bytes)?.bundle ?: return
+        val keep = (bundle.copies - p.copies).coerceAtLeast(1)
+        val kept = Bundle(bundle.h, bundle.hops, keep, bundle.eph, bundle.ct, bundle.sig)
+        db.bundles().afterHandoff(p.bundleId, keep, Wire.encode(Frame(t = FrameType.BUNDLE, bundle = kept)))
+        if (p.local) advanceMessageFor(p.bundleId, MessageState.RELAYED)
     }
 
     /** The radio gave up on a payload: forget we offered it so the next push tries again. */
