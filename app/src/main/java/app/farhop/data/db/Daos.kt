@@ -319,6 +319,10 @@ interface BundleDao {
     @Query("SELECT id FROM bundles WHERE state = 1")
     suspend fun deliveredIds(): List<String>
 
+    /** What a SUMMARY describes: held and delivered bundles with their expiry (see [app.farhop.protocol.Reconcile]). */
+    @Query("SELECT id, state, expiresAt FROM bundles WHERE state IN (0, 1)")
+    suspend fun reconcileRows(): List<ReconcileRow>
+
     @Query("SELECT * FROM bundles WHERE state = 0 AND origin = 1")
     suspend fun carried(): List<BundleEntity>
 

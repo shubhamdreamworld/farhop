@@ -140,6 +140,9 @@ data class MediaChunkEntity(
     @androidx.room.ColumnInfo(defaultValue = "NULL") val seed: Int? = null,
 )
 
+/** One row of [BundleDao.reconcileRows]. */
+data class ReconcileRow(val id: String, val state: Int, val expiresAt: Long)
+
 object BundleState {
     /** Stored and eligible for forwarding. */
     const val HELD = 0

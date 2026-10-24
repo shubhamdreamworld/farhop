@@ -852,8 +852,9 @@ class MeshEngine(
     private suspend fun sendSummary(link: Link) {
         if (link.summarySent) return
         link.summarySent = true
-        val held = db.bundles().heldIds().map { it.hexToBytes() }
-        val delivered = db.bundles().deliveredIds().map { it.hexToBytes() }
+        val live = app.farhop.protocol.Reconcile.live(db.bundles().reconcileRows(), System.currentTimeMillis())
+        val held = live.held.map { it.hexToBytes() }
+        val delivered = live.delivered.map { it.hexToBytes() }
         // Bloom filters for old versions and as the fallback; the sketch gives the exact difference.
         val sketch = Sketch.of(held + delivered).toBytes()
         send(link, Frame(t = FrameType.SUMMARY, summary = Summary(Bloom.of(held).toWire(), Bloom.of(delivered).toWire(), held.size, sketch)))
@@ -866,8 +867,11 @@ class MeshEngine(
      */
     private suspend fun exactOffers(s: Summary): HashSet<String>? {
         val theirs = Sketch.fromBytes(s.sketch) ?: return null
-        val mine = Sketch.of((db.bundles().heldIds() + db.bundles().deliveredIds()).map { it.hexToBytes() })
-        val diff = mine.subtract(theirs).decode() ?: run { MeshLog.d("sketch undecodable; falling back to Bloom"); return null }
+        val live = app.farhop.protocol.Reconcile.live(db.bundles().reconcileRows(), System.currentTimeMillis())
+        val mine = Sketch.of(live.all.map { it.hexToBytes() })
+        val diff = mine.subtract(theirs).decode() ?: run {
+            MeshLog.d("sketch undecodable (${live.held.size} held + ${live.delivered.size} delivered here, ${s.held} held there); falling back to Bloom"); return null
+        }
         return diff.onlyInThis.mapTo(HashSet()) { it.toHex() }
     }
 
