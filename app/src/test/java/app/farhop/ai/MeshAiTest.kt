@@ -35,7 +35,7 @@ class MeshAiTest {
             delay(runMs)
             // Like AICore: a model asked while the app is not on screen refuses.
             check(fg.value) { "ErrorCode 30: Background usage is blocked" }
-            return "translated: ${prompt.user}"
+            return "translated " + prompt.user.substringAfterLast("\n")
         }
         override fun onBackground() { backgrounds++ }
     }
@@ -65,7 +65,7 @@ class MeshAiTest {
         fg.value = true // Farhop comes to the screen
         until("answered") { answers.size == 1 }
         val a = answers.single()
-        assertEquals("translated: message 1", a.result)
+        assertEquals("translated message 1", a.result)
         assertEquals(AiJob.TIER_BUILT_IN, a.tier)
         assertEquals("fake-1", a.model)
         assertTrue("waited about 300 ms, got ${a.waitedMs}", (a.waitedMs ?: 0) >= 250)
@@ -91,7 +91,7 @@ class MeshAiTest {
 
         fg.value = true
         until("answered after coming back") { answers.size == 1 }
-        assertEquals("translated: message 2", answers.single().result)
+        assertEquals("translated message 2", answers.single().result)
         assertEquals(2, model.runs)
         assertEquals(0, ai.queued.value)
     }
@@ -188,8 +188,39 @@ class MeshAiTest {
     fun promptsUseOnlyFixedWordsAndAnswersAreCleaned() {
         val p = AiPrompts.forJob(AiJob(ByteArray(8), AiJob.TRANSLATE, "Bring the rope", target = "Hindi"))
         assertTrue(p.system.contains("Hindi, written in Devanagari"))
-        assertEquals("Bring the rope", p.user)
+        assertTrue(p.user.startsWith("Translate into Hindi") && p.user.endsWith("\n\nBring the rope"))
         assertEquals("रस्सी लाओ", AiPrompts.clean("Translation: \"रस्सी लाओ\"<|im_end|>"))
         assertEquals("Bring the rope", AiPrompts.clean("  Bring the rope \n"))
+    }
+}
+
+class SmallModelOutputTest {
+    @Test
+    fun byteLevelPiecesAreDecodedBackToDevanagari() {
+        // Seen on the OPPO: Qwen2.5 0.5B through MediaPipe, "Meet at the col…" → Hindi.
+        assertEquals("बीमा चीन", ByteLevel.repair("बीमाĠà¤ļीन"))
+        assertEquals("plain English stays", ByteLevel.repair("plain English stays"))
+        assertEquals("मिलो, 4 बजे", ByteLevel.repair("मिलो, 4 बजे"))
+        assertFalse(ByteLevel.looksEncoded("Café at 4"))
+    }
+
+    @Test
+    fun loopsAreCutAndNumbersAreNot() {
+        assertEquals("ok abc", trimRepeats("ok " + "abc".repeat(6)))
+        assertEquals("battery 1000000", trimRepeats("battery 1000000"))
+        assertEquals("Meet at the col.", trimRepeats("Meet at the col."))
+        assertEquals("रस्सी लाओ", AiPrompts.clean("Sure, here's the translation:\n\n\"रस्सी लाओ\""))
+    }
+}
+
+class LostLeadBytesTest {
+    @Test
+    fun devanagariWhoseLeadBytesTheEngineLostIsRebuilt() {
+        assertEquals("पानी", ByteLevel.repair("पा�¨ी"))
+        assertEquals("गांधी", ByteLevel.repair("à¤Ĺा�Ĥधी"))
+        assertEquals("मिले", ByteLevel.repair("मि�²े"))
+        assertEquals("मिली", ByteLevel.repair("मि�²�\u0080")) // ी after a consonant: the second row
+        assertEquals("है।", ByteLevel.repair("है�¤"))
+        assertEquals("बात है", ByteLevel.repair("बा�¤ है"))
     }
 }

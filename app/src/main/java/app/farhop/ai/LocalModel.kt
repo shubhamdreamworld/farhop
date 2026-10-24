@@ -46,7 +46,12 @@ enum class LocalModelSpec(val label: String, val detail: String, val file: Strin
     );
 
     companion object {
-        /** Chosen on the OPPO CPH2251 (Android 13, 8 GB) by measured quality and speed: see README. */
+        /**
+         * Chosen on the OPPO CPH2251 (Android 13, 8 GB), five short field messages each way, 2026-10-25
+         * (docs/research-mode.md, "On-device AI benchmark"): the 1.5B gets the gist of most messages
+         * (warm median 4.4 s, slowest 11 s); the 0.5B is faster (median 2.9 s) but mostly wrong and
+         * refuses or invents in Hindi to English. Quality first, and 4 s is fine for a field message.
+         */
         val DEFAULT = QWEN_1_5B
         fun of(name: String?) = entries.firstOrNull { it.name == name } ?: DEFAULT
     }
@@ -227,8 +232,10 @@ class LocalModel(context: Context, private val scope: CoroutineScope) : AiModel 
                         withTimeout(TIMEOUT_MS) {
                             suspendCancellableCoroutine { cont ->
                                 val f = session.generateResponseAsync { partial, done ->
-                                    synchronized(sb) { sb.append(partial) }
-                                    if (done && cont.isActive) cont.resume(Unit)
+                                    val len = synchronized(sb) { sb.append(partial); sb.length }
+                                    // Far longer than a translation can be: the model is looping. Keep what came, stop it.
+                                    if (len > prompt.maxChars && !done && cont.isActive) { runCatching { session.cancelGenerateResponseAsync() }; cont.resume(Unit) }
+                                    else if (done && cont.isActive) cont.resume(Unit)
                                 }
                                 future = f
                                 f.addListener({ runCatching { f.get() }.exceptionOrNull()?.let { if (cont.isActive) cont.resumeWithException(it) } }, Runnable::run)

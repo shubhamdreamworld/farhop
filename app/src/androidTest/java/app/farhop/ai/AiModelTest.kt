@@ -52,9 +52,13 @@ class AiModelTest {
 
     private fun log(msg: String) = Log.w("AIBENCH", msg)
 
+    /** A model only runs on screen; some phones turn the screen off after 30 s whatever "stay on" says. */
+    private fun keepScreenOn() = compose.activity.runOnUiThread { compose.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+
     @Test
     fun downloadFromSettings() {
         assumeTrue(args.getString("ai") == "download")
+        keepScreenOn()
         val spec = LocalModelSpec.valueOf(args.getString("model") ?: LocalModelSpec.DEFAULT.name)
         val c = MeshApp.container(compose.activity)
         fun has(t: String) = compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -98,6 +102,7 @@ class AiModelTest {
     @Test
     fun bench() = runBlocking {
         assumeTrue(args.getString("ai") == "bench")
+        keepScreenOn()
         val c = MeshApp.container(compose.activity)
         val toHindi = listOf(
             "Meet at the col at 4 pm, bring the rope.",

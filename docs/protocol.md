@@ -5,7 +5,7 @@ Every datagram on a link is one CBOR-encoded `Frame`. Frames are at most
 v1 frames are rejected (nothing was deployed on v1).
 
 ```
-Frame { v: 2, t: type, probe?, hello?, helloEnc?, auth?, relayHello?, summary?, bundle?, have?, voice? }
+Frame { v: 2, t: type, probe?, hello?, helloEnc?, auth?, relayHello?, summary?, bundle?, have?, voice?, caps? }
 ```
 
 | `t` | Name | Scope | Purpose |
@@ -18,7 +18,7 @@ Frame { v: 2, t: type, probe?, hello?, helloEnc?, auth?, relayHello?, summary?, 
 | 6 | BUNDLE | end-to-end | an encrypted, signed DTN bundle |
 | 7 | HAVE | link | "I now hold bundle *id*" — stops re-offers, drives delivery state |
 | 8 | VOICE | link | one encrypted PTT frame (identified links only) |
-| 9 | PING | link | reserved |
+| 9 | PING | link | `caps`: the sender's capabilities now, replacing its Hello `caps` for this link (v2.3); builds before v2.3 ignore PING |
 
 SUMMARY/BUNDLE/HAVE need a *ready* link (authenticated or anonymous); VOICE needs an authenticated one.
 
@@ -109,7 +109,7 @@ chains are kept TTL + 2 days so in-flight mail still opens.
 BundleHeader { id[16], src[16], srcDh[32], dst[16], created, expires, kind, maxHops,
                mode, chain?[4], period, kem?[1088] }
 Bundle       { h, hops, copies, eph[32], ct, sig[64] }
-Payload      { senderSignPub[32], senderName, text?, ackOf?[16], audio?, pad? }   (inside ct)
+Payload      { senderSignPub[32], senderName, text?, ackOf?[16], audio?, pad?, …, ai? }   (inside ct)
 ```
 
 | `mode` bit | meaning |
@@ -234,3 +234,57 @@ See docs/reconciliation-and-coding.md for the reasoning.
 **Trip pack** (`protocol/TripPack.kt`): `farhop://trip?d=<base64url(deflate-raw(CBOR TripPack))>`, at most 2,000 deflated bytes so it fits one byte-mode QR. `TripPack { v, name, channels[{name, passphrase, hours}], groups[{id, name, creator, members[MemberCard]}], star[nodeId hex], shareLocation?, sosListen?, nightMode? }`. Applying a pack joins the channels, stores the groups (joined) and adds unknown members as contacts *without consent*, stars listed friends and applies the settings. It cannot create consent.
 
 **APK sideload** (`sideload/SideloadServer.kt`): a local-only hotspot plus an HTTP server on port 8787 that answers `/` (a plain page) and `/Farhop.apk` (this phone's installed base APK). See docs/sideload.md.
+
+## v2.3: AI over the mesh, capability updates, personal alerts
+
+**Tiers.** A phone with Gemini Nano built in (AICore) is tier A and announces `ai1`; a phone
+with a model downloaded into Farhop (MediaPipe LLM Inference, a Qwen2.5 `.task`) is tier B
+and announces `ai2`; a phone with neither is tier C. A phone announces one of them only when
+that model is ready **and** the user turned on "Help friends with my phone's AI" (default off).
+Built-in beats downloaded on both sides: a helper answers with its best ready model, and an
+asker prefers an `ai1` friend over an `ai2` one.
+
+| kind | name | payload | sealed for | copies | TTL | priority |
+|---|---|---|---|---|---|---|
+| 17 | AI_REQUEST | `ai` = AiJob{id[8], task, text ≤ 2000, target} | the helper (a mutual friend) | 1 | 6 h | 2 |
+| 18 | AI_RESPONSE | `ai` = AiJob{id, task, text "", target, result? | error?, model, ms, tier, waitedMs} | the asker | 1 | 6 h | 2 |
+
+```
+AiJob { id, task, text, target?, result?, error?, model?, ms?, tier?, waitedMs? }
+task:   1 TRANSLATE (target ∈ {"Hindi", "English"}), 2 EXPLAIN, 3 SUMMARIZE
+tier:   1 built-in (Gemini Nano), 2 downloaded model
+```
+
+- `Payload.ai` is optional. CBOR is decoded with `ignoreUnknownKeys`, so builds without it read
+  the rest of the payload and drop kinds 17/18 in `deliver` (unknown kind); relays carry them
+  like any sealed bundle. `AiWireTest` checks both directions.
+- **Mutual friends only**, both ways: a request or a response from anyone else (or a blocked
+  friend) is dropped (`MeshEngine.aiAllowed`). A helper also refuses a job that is not
+  `isServable` (unknown task, empty or too long text, a target outside the fixed list: the
+  prompt is built only from words the helper chose), answering with an `error`.
+- **Only on screen.** AICore refuses background callers ("ErrorCode 30: Background usage is
+  blocked"), and a downloaded model is too heavy to run unseen, so a helper keeps friends'
+  jobs in memory (at most 20, 5 per friend; more get `error: "busy"`) and answers them when
+  Farhop comes to the foreground. `waitedMs` says how long a job waited for that. A job
+  interrupted by leaving the screen stays queued. The queue is not persisted (v1): if Android
+  kills the helper's process, the asker sees no answer and can ask again.
+- The helper sees the text it is asked to translate (that is the service); the asker's menu
+  names the helper ("on Alpha's phone") before anything is sent. Nothing is stored on the helper.
+- Error strings are fixed words; a model's own error text never goes back (it could echo the prompt).
+
+**Capability updates.** Capabilities used to travel only in Hello. When they change on a
+running link (the user turns AI sharing on, Nano finishes installing, a model is downloaded),
+the phone sends `PING { caps }` on every identified link; the receiver keeps at most 16 tokens of
+`[A-Za-z0-9_-]{1,32}` and shows them as the link's `peerCaps`.
+
+**Personal alerts.** The check-in timer and fall detection send an ordinary SOS parcel
+(kind 13, `SosBody` with a note such as "Missed check-in: …" and the last known position) sealed
+to each friend the user chose, 8 copies, 16 hops, but **not** on the universal channel. "I'm OK"
+after an alert sends `SosBody{cancel: true}` to the same friends.
+
+**Summaries describe only unexpired bundles.** The Bloom filters and the sketch cover held and
+delivered bundles whose `expires` is still in the future (`Reconcile.live`). Before, delivered
+rows (kept 15 days for dedup) stayed in the sketch after expiry while the sender's copy left it
+(state EXPIRED), so every expired bundle two phones once exchanged counted as a difference and
+the sketch soon became undecodable for good. Builds before this fix send the old sets; between
+an old and a new phone the sketch simply falls back to Bloom more often, as before.

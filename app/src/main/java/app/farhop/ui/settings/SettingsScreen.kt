@@ -732,9 +732,9 @@ private fun AiCard(vm: MeshViewModel, container: app.farhop.AppContainer, aiHelp
                         style = MaterialTheme.typography.bodySmall, color = m.textMuted,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (o in app.farhop.ai.LocalModelSpec.entries) ModeChip(o.label, o == spec) { local.choose(o) }
+                        for (o in app.farhop.ai.LocalModelSpec.entries) ModeChip(o.label + if (local.downloaded(o)) " ✓" else "", o == spec) { local.choose(o) }
                     }
-                    Text("${spec.detail} · ${spec.mb} MB · licence ${spec.licence}", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                    Text((if (spec == app.farhop.ai.LocalModelSpec.DEFAULT) "Recommended. " else "") + "${spec.detail} · ${spec.mb} MB · licence ${spec.licence}", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
                     when (localStatus) {
                         app.farhop.ai.AiStatus.DOWNLOADING -> {
                             androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = m.signal)
