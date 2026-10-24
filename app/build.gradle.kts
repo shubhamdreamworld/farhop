@@ -117,6 +117,8 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.bouncycastle.bcprov)
     implementation(libs.sqlcipher.android)
+    // On-device AI (Gemini Nano via Android AICore) where the phone has it; see app.farhop.ai.
+    implementation(libs.mlkit.genai.prompt)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
