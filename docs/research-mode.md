@@ -58,3 +58,17 @@ The full field reference is in `README.txt` inside the export (and in `ResearchL
 - Times come from each phone's own clock (no NTP sync offline).
 - Nearby Connections doesn't expose signal strength, so there's no RSSI yet.
 - Only this phone's view is logged. A link seen from both ends appears in both phones' logs, which is what makes clock alignment possible.
+
+## First two-phone run (2026-10-25)
+
+Motorola Edge 70 Pro (Android 16, "Alpha") and OPPO CPH2251 (Android 13, "Bravo"), study code
+TEST-0001, the full `TwoPhoneTest` (texts, room, photo, voice note, walkie on screen and minimised,
+SOS, map, group, delete, deep sleep). All steps passed.
+
+- **Pseudonyms line up:** each phone's `self` pseudonym equals the `peer` the other logged.
+- **Nothing lost:** all 54 distinct bundles Alpha handed over appear in Bravo's `received` events, and every hand-off was radio-confirmed.
+- **Receipt delay:** median 1.9 s (0.7–3.6 s, n = 13).
+
+An earlier run on the same phones found two bugs, both now fixed:
+- **Lost relay copies:** Bravo's log showed its link to Alpha dropping twice while Alpha logged no link-down, and a room message handed to Bravo was never `received`. Relay (spray) copies were counted as given before the radio confirmed delivery.
+- **Walkie stuck busy:** the walkie END marker overtook the last audio frames, so the listener heard 54 of about 150 frames and then stayed "busy".
