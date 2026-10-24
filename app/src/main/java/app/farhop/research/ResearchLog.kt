@@ -129,7 +129,13 @@ class ResearchLog(context: Context, private val scope: CoroutineScope) {
 
     fun found() = log("found") {}
 
-    fun scanWindow(tier: String, onMs: Long, offMs: Long, continuous: Boolean, advertiseOnly: Boolean, emptyCycles: Int) = log("scan") {
+    /** End of a duty-cycle scan: did it find anyone, after how long unseen (previous rest + scan)? */
+    fun scanResult(found: Boolean, exposureMs: Long?, learned: Boolean) = log("scan_result") {
+        put("found", found); exposureMs?.let { put("exposure_ms", it) }; put("learned", learned)
+    }
+
+    fun scanWindow(tier: String, onMs: Long, offMs: Long, continuous: Boolean, advertiseOnly: Boolean, emptyCycles: Int, learnedArm: Int? = null) = log("scan") {
+        learnedArm?.let { put("arm", it) }
         put("tier", tier); put("on_ms", onMs); put("off_ms", offMs); put("cont", continuous); put("adv_only", advertiseOnly); put("empty", emptyCycles)
     }
 
@@ -264,7 +270,8 @@ class ResearchLog(context: Context, private val scope: CoroutineScope) {
               link_anon  a relay-only link (no identities revealed)
               link_down  a link closed (dur_ms, sent, recv bundles, auth)
               found      discovery saw an endpoint
-              scan       a duty-cycle window (tier, on_ms, off_ms, cont, adv_only, empty cycles)
+              scan       a duty-cycle window (tier, on_ms, off_ms, cont, adv_only, empty cycles, arm = smart-scan choice)
+              scan_result  end of a scan: found anyone, exposure_ms (previous rest + scan), learned or fixed policy
               power      battery %, charging, screen on, app in foreground (at most 1/min)
               created    this phone created a bundle (dst, kind, size bytes, copies, ttl_ms, max_hops)
               handoff    a bundle went to a peer (to_dst, copies given, hops, radio_ok)

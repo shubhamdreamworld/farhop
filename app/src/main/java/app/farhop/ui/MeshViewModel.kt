@@ -131,6 +131,7 @@ class MeshViewModel(private val c: AppContainer) : ViewModel() {
     fun setAutoPlayNotes(v: Boolean) = viewModelScope.launch { c.settings.setAutoPlayNotes(v) }
     fun setSosListen(v: Boolean) = viewModelScope.launch { c.settings.setSosListen(v) }
     fun setFastWifi(v: Boolean) = viewModelScope.launch { c.settings.setFastWifi(v) }
+    fun setSmartScan(v: Boolean) = viewModelScope.launch { c.settings.setSmartScan(v) }
     fun boost() = c.engine.boost()
 
     fun keystoreLevel() = c.keystoreLevel()

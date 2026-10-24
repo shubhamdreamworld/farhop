@@ -1,5 +1,6 @@
 package app.farhop
 
+import app.farhop.mesh.ScanLearner
 import app.farhop.research.ResearchLog
 import android.content.Context
 import app.farhop.audio.PttEngine
@@ -87,7 +88,15 @@ class AppContainer(context: Context) {
     val mediaFiles by lazy { MediaFiles(app, vault) }
     /** Opt-in research log (Settings → Research mode). */
     val research by lazy { ResearchLog(app, scope) }
-    val engine by lazy { MeshEngine(scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps(), research = research) }
+    /** Smart scanning state: a few dozen numbers, kept in plain preferences (no personal data). */
+    private val learnerPrefs by lazy { app.getSharedPreferences("scan_learner", android.content.Context.MODE_PRIVATE) }
+    val scanLearner by lazy { ScanLearner(learnerPrefs.getString("state", null)) }
+    val engine by lazy {
+        MeshEngine(
+            scope, identityStore, transport, db, settings, vault, mediaFiles, localCaps = PttEngine.localCaps(), research = research,
+            scanLearner = scanLearner, saveScanLearner = { learnerPrefs.edit().putString("state", it).apply() },
+        )
+    }
     val transcriber by lazy { Transcriber(app, settings) }
     val ptt by lazy { PttEngine(app, scope, engine, transcriber) }
     val walkiePrefs by lazy { WalkiePrefs(app) }

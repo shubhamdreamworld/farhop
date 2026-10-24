@@ -150,6 +150,10 @@ class MeshEngine(
     private val localCaps: List<String> = listOf(VoiceCodec.CAP_PCM16),
     /** Opt-in research log (Settings → Research mode); every call is a no-op while it is off. */
     private val research: app.farhop.research.ResearchLog? = null,
+    /** Smart scanning (Settings → Battery); used only while the setting is on. */
+    private val scanLearner: ScanLearner? = null,
+    /** Persists [scanLearner]'s state every few windows. */
+    private val saveScanLearner: (String) -> Unit = {},
 ) {
     private val chains = SessionChains(db.chains(), storageCipher)
 
@@ -261,6 +265,11 @@ class MeshEngine(
     @Volatile private var batteryKnown = false
     private var lastLoggedSchedule: PowerPolicy.Schedule? = null
     private var lastLoggedTier: PowerPolicy.Tier? = null
+    // Smart scanning bookkeeping.
+    private var restBeforeScanMs: Long? = null
+    private var learnerUpdates = 0
+    /** The last duty-cycle rest, for research logging of both policies. */
+    private var lastRestMs: Long? = null
 
     private var eventJob: Job? = null
     private var maintenanceJob: Job? = null
@@ -363,12 +372,17 @@ class MeshEngine(
 
     private suspend fun powerTick() {
         run {
-            val inputs = powerInputs.value.copy(now = System.currentTimeMillis(), mode = settingsRepo.current().powerMode)
+            val settings = settingsRepo.current()
+            val inputs = powerInputs.value.copy(now = System.currentTimeMillis(), mode = settings.powerMode)
             val tier = PowerPolicy.tier(inputs)
-            val sched = PowerPolicy.schedule(tier, emptyCycles)
+            // Smart scanning (beta): in BACKGROUND / SAVER a learned rest period replaces the fixed one.
+            val learner = scanLearner?.takeIf { settings.smartScan && it.handles(tier) }
+            val choice = learner?.choose(tier, inputs.now)
+            if (choice == null) restBeforeScanMs = null // the last rest was not a learned one: no evidence from the next scan
+            val sched = choice?.schedule ?: PowerPolicy.schedule(tier, emptyCycles)
             // Research: each duty-cycle window, and continuous / advertise-only only when they start.
             if (research != null && (!sched.continuous && !sched.advertiseOnly || sched != lastLoggedSchedule || tier != lastLoggedTier)) {
-                research.scanWindow(tier.name, sched.onMs, sched.offMs, sched.continuous, sched.advertiseOnly, emptyCycles)
+                research.scanWindow(tier.name, sched.onMs, sched.offMs, sched.continuous, sched.advertiseOnly, emptyCycles, learnedArm = choice?.arm)
                 lastLoggedSchedule = sched; lastLoggedTier = tier
             }
             _powerTier.value = tier
@@ -376,21 +390,33 @@ class MeshEngine(
             transport.setLowPower(tier != PowerPolicy.Tier.ACTIVE)
             rotateNameIfNewEpoch()
             when {
-                sched.advertiseOnly -> { transport.setDiscovery(false); delay(POWER_TICK_MS) }
-                sched.continuous -> { transport.setDiscovery(true); delay(POWER_TICK_MS) }
+                sched.advertiseOnly -> { transport.setDiscovery(false); lastRestMs = null; delay(POWER_TICK_MS) }
+                sched.continuous -> { transport.setDiscovery(true); lastRestMs = null; delay(POWER_TICK_MS) }
                 else -> {
                     foundSinceWindowStart = 0
                     transport.setDiscovery(true)
                     delay(PowerPolicy.jitter(sched.onMs, Math.random()))
                     val anyLinks = linksMutex.withLock { linkMap.values.any { it.ready } }
-                    emptyCycles = if (foundSinceWindowStart > 0 || anyLinks) 0 else emptyCycles + 1
+                    val found = foundSinceWindowStart > 0
+                    research?.scanResult(found, lastRestMs?.plus(sched.onMs), learned = choice != null)
+                    emptyCycles = if (found || anyLinks) 0 else emptyCycles + 1
                     transport.setDiscovery(false)
-                    val off = PowerPolicy.jitter(PowerPolicy.schedule(tier, emptyCycles).offMs, Math.random())
-                    val end = System.currentTimeMillis() + off
+                    if (learner != null && choice != null) {
+                        // Evidence: phones had the previous rest plus this scan to show up.
+                        restBeforeScanMs?.let { learner.observe(tier, choice.slot, it + sched.onMs, found) }
+                        if (++learnerUpdates % LEARNER_SAVE_EVERY == 0) saveScanLearner(learner.save())
+                    }
+                    val planned = choice?.schedule?.offMs ?: PowerPolicy.schedule(tier, emptyCycles).offMs
+                    val off = PowerPolicy.jitter(planned, Math.random())
+                    val restStart = System.currentTimeMillis()
+                    val end = restStart + off
                     while (System.currentTimeMillis() < end && scope.isActive) {
                         delay(POWER_TICK_MS.coerceAtMost(end - System.currentTimeMillis()).coerceAtLeast(50))
                         if (PowerPolicy.tier(powerInputs.value.copy(now = System.currentTimeMillis(), mode = inputs.mode)) == PowerPolicy.Tier.ACTIVE) break
                     }
+                    // What actually elapsed (a rest cut short by the user opening the app counts as what it was).
+                    restBeforeScanMs = if (choice != null) System.currentTimeMillis() - restStart else null
+                    lastRestMs = System.currentTimeMillis() - restStart
                 }
             }
         }
@@ -1999,6 +2025,8 @@ class MeshEngine(
         private const val SOS_RETENTION_MS = 7L * 24 * 60 * 60 * 1000
         private const val MAINTENANCE_INTERVAL_MS = 60_000L
         private const val POWER_TICK_MS = 5_000L
+        /** Smart scanning state is written every this many windows. */
+        private const val LEARNER_SAVE_EVERY = 10
         /** Longer than the longest bundle lifetime, so a replayed bundle is still recognised. */
         private const val SETTLED_RETENTION_MS = 15L * 24 * 60 * 60 * 1000
         private const val ENCOUNTER_RETENTION_MS = 7L * 24 * 60 * 60 * 1000

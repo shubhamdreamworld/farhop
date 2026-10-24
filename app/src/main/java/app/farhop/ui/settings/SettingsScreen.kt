@@ -197,6 +197,13 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                     )
                 }
             }
+            GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+                ToggleRow(
+                    "Smart scanning (beta)",
+                    "In the background, learn when people are usually around and look more often then, less when nobody comes by. Learned on this phone only.",
+                    s.smartScan,
+                ) { vm.setSmartScan(it) }
+            }
 
             SectionLabel("Security", Modifier.padding(top = 12.dp))
             GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {

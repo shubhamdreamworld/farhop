@@ -59,6 +59,8 @@ data class MeshSettings(
     val sosListen: Boolean = true,
     /** Wi-Fi Aware data paths next to Nearby: faster links, no prompts, on phones that support it. */
     val fastWifi: Boolean = false,
+    /** Learn how long to rest between scans in the background from when phones actually show up (beta). */
+    val smartScan: Boolean = false,
 ) {
     val ttlMillis: Long get() = ttlHours * 60L * 60L * 1000L
     val storageQuotaBytes: Long get() = storageQuotaMb * 1024L * 1024L
@@ -85,6 +87,7 @@ class SettingsRepository(private val context: Context) {
         val autoPlay = booleanPreferencesKey("auto_play_notes")
         val sosListen = booleanPreferencesKey("sos_listen")
         val fastWifi = booleanPreferencesKey("fast_wifi")
+        val smartScan = booleanPreferencesKey("smart_scan")
     }
 
     val settings: Flow<MeshSettings> = context.store.data.map { p ->
@@ -109,6 +112,7 @@ class SettingsRepository(private val context: Context) {
             autoPlayNotes = p[K.autoPlay] ?: d.autoPlayNotes,
             sosListen = p[K.sosListen] ?: d.sosListen,
             fastWifi = p[K.fastWifi] ?: d.fastWifi,
+            smartScan = p[K.smartScan] ?: d.smartScan,
         )
     }
 
@@ -133,6 +137,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoPlayNotes(v: Boolean) = context.store.edit { it[K.autoPlay] = v }
     suspend fun setSosListen(v: Boolean) = context.store.edit { it[K.sosListen] = v }
     suspend fun setFastWifi(v: Boolean) = context.store.edit { it[K.fastWifi] = v }
+    suspend fun setSmartScan(v: Boolean) = context.store.edit { it[K.smartScan] = v }
 
     companion object {
         const val MAX_STATUS_CHARS = 60
