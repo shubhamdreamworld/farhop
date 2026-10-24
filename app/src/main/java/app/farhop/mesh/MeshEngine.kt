@@ -47,6 +47,7 @@ import app.farhop.protocol.Payload
 import app.farhop.protocol.Presence
 import app.farhop.protocol.Probe
 import app.farhop.protocol.Sketch
+import app.farhop.sos.SosPosition
 import app.farhop.protocol.TripPack
 import app.farhop.protocol.Fountain
 import app.farhop.protocol.RelayHello
@@ -1737,9 +1738,10 @@ class MeshEngine(
 
     private suspend fun recordSos(senderId: String, senderName: String, body: SosBody, tier: Int, bundle: Bundle) {
         if (body.cancel) { db.sos().cancelFrom(senderId); return }
-        val ev = SosEventEntity(bundle.h.id.toHex(), senderId, senderName, body.lat, body.lon, body.accuracyM, body.battery, body.note?.take(200), body.at.coerceAtMost(System.currentTimeMillis()), tier, hops = bundle.hops)
+        val pos = SosPosition.sane(body.lat, body.lon, body.accuracyM)
+        val ev = SosEventEntity(bundle.h.id.toHex(), senderId, senderName, pos?.lat, pos?.lon, pos?.accuracyM, body.battery, body.note?.take(200), body.at.coerceAtMost(System.currentTimeMillis()), tier, hops = bundle.hops, fixAt = body.fixAt?.coerceAtMost(System.currentTimeMillis())?.takeIf { pos != null })
         db.sos().upsert(ev)
-        if (body.lat != null && body.lon != null) db.waypoints().upsert(WaypointEntity(senderId, "sos", body.lat, body.lon, body.accuracyM, "SOS", kind = 9, at = ev.at))
+        if (pos != null) db.waypoints().upsert(WaypointEntity(senderId, "sos", pos.lat, pos.lon, pos.accuracyM, "SOS", kind = 9, at = ev.at))
         _sos.tryEmit(ev)
     }
 

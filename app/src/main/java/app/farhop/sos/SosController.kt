@@ -73,7 +73,8 @@ class SosController(
         repeatJob = scope.launch {
             var sends = 0
             suspend fun shout(fix: Locator.Fix?) {
-                val body = SosBody(fix?.lat, fix?.lon, fix?.accuracyM, battery(), _active.value?.note, System.currentTimeMillis())
+                val body = SosBody(fix?.lat, fix?.lon, fix?.accuracyM, battery(), _active.value?.note, System.currentTimeMillis(), fixAt = fix?.at)
+                MeshLog.d("sos shout ${sends + 1}: " + if (fix == null) "no position (permission ${locator.permitted()}, location on ${locator.enabled()})" else "position ±${fix.accuracyM} m, ${(System.currentTimeMillis() - fix.at) / 1000} s old")
                 runCatching { engine.sendSos(body) }.onFailure { MeshLog.w("sos send failed", it) }
                 // The air beacon is a bonus; nothing about it may stop the mesh call from repeating.
                 runCatching { beacon.advertise(beacon.encode(myId6(), cancel = false, hops = 0, battery = body.battery, lat = body.lat, lon = body.lon, ttlMin = 60)) }

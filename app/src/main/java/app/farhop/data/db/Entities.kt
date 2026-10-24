@@ -314,4 +314,6 @@ data class SosEventEntity(
     val tier: Int,
     val cancelled: Boolean = false,
     val hops: Int = 0,
+    /** When the sender's phone took the position fix (older than [at] when it had only a cached one). */
+    @androidx.room.ColumnInfo(defaultValue = "NULL") val fixAt: Long? = null,
 )

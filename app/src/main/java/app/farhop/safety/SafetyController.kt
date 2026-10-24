@@ -130,9 +130,16 @@ class SafetyController(
 
     private suspend fun alert(s: SafetyState.Counting) {
         val ids = _contacts.value
+        // At once with the last known position (never wait for the sky), then again with a fresh fix if one comes.
         val fix = runCatching { locator().lastKnown() }.getOrNull()
-        val body = SosBody(fix?.lat, fix?.lon, fix?.accuracyM, battery(), s.reason.note, clock())
+        val body = SosBody(fix?.lat, fix?.lon, fix?.accuracyM, battery(), s.reason.note, clock(), fixAt = fix?.at)
         val sent = if (ids.isEmpty()) 0 else runCatching { engine().sendSosTo(body, ids) }.onFailure { MeshLog.w("safety alert failed", it) }.getOrDefault(0)
+        if (sent > 0) scope.launch {
+            val fresh = runCatching { locator().current(FIX_TIMEOUT_MS) }.getOrNull()
+            if (fresh != null && !fresh.stale && (fix == null || fresh.at > fix.at) && _state.value is SafetyState.Alerted) {
+                runCatching { engine().sendSosTo(SosBody(fresh.lat, fresh.lon, fresh.accuracyM, battery(), s.reason.note, clock(), fixAt = fresh.at), ids) }
+            }
+        }
         MeshLog.d("safety alert (${s.reason}) sealed for $sent friend(s)")
         set(SafetyState.Alerted(s.reason, clock(), sent), warnedNow = true)
         notifySelf("Alert sent to $sent friend${if (sent == 1) "" else "s"}", "Tap \"I'm OK\" to tell them you are fine.", sound = false)
@@ -211,6 +218,7 @@ class SafetyController(
 
     private companion object {
         const val NOTIF_ID = 1201
+        const val FIX_TIMEOUT_MS = 20_000L
         const val KEY_CONTACTS = "contacts"
         const val KEY_FALL = "fall"
         const val KEY_REASON = "reason"

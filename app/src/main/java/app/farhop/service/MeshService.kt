@@ -193,25 +193,33 @@ class MeshService : Service() {
         ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
     /** Returns true when the service now holds the microphone type (false when it had to fall back). */
+    /**
+     * Connected-device always; microphone for Walkie mode; location while the app may use it, so an
+     * SOS repeated (or a check-in alert fired) after the user left the screen can still read a
+     * fix. Android refuses a type it does not allow right now (no permission, started from the
+     * background on 14+): then the next, smaller set is tried. Location is only ever READ for the
+     * user's own SOS / check-in / fall alert and the position sharing they turned on.
+     */
     private fun startForegroundCompat(n: Notification, withMic: Boolean = false): Boolean {
-        if (Build.VERSION.SDK_INT >= 29) {
-            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (withMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (Build.VERSION.SDK_INT < 29) { startForeground(NOTIF_ID, n); return withMic }
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val mic = if (withMic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        val loc = if (app.farhop.ui.Permissions.granted(this, app.farhop.ui.Permissions.location)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        for (type in listOf(base or mic or loc, base or mic, base).distinct()) {
             try {
                 startForeground(NOTIF_ID, n, type)
-                return withMic
+                locationTyped = type and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION != 0
+                return type and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0
             } catch (e: Exception) {
-                // Android 14+ refuses the microphone type from the background or without RECORD_AUDIO; plain service instead.
-                if (!withMic) throw e
-                app.farhop.util.MeshLog.w("microphone foreground type refused", e)
-                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-                return false
+                if (type == base) throw e
+                app.farhop.util.MeshLog.w("foreground type $type refused; trying fewer", e)
             }
-        } else {
-            startForeground(NOTIF_ID, n)
-            return withMic
         }
+        return false
     }
+
+    /** True when the service may read the location from the background (diagnostics). */
+    @Volatile private var locationTyped = false
 
     private fun buildServiceNotification(walkie: WalkieFace? = null): Notification {
         val open = PendingIntent.getActivity(
@@ -288,8 +296,17 @@ class MeshService : Service() {
         }
     }
 
+    /** When each friend's sealed call last arrived: the open-channel copy of the same call must not replace it. */
+    private val friendCallAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** A distress call: loud tone, vibration and a notification that opens the SOS screen, however the phone is set. */
     private fun alarm(ev: app.farhop.data.db.SosEventEntity) {
+        // A friend's SOS comes twice: sealed to us (name, note, accuracy) and on the open channel
+        // (anonymous, for strangers). Both used one notification id, so whichever came second won:
+        // usually the anonymous copy, "SOS nearby · Someone needs help". The sealed one wins now.
+        val now = System.currentTimeMillis()
+        if (ev.tier == 0) friendCallAt[ev.senderId] = now
+        else if (now - (friendCallAt[ev.senderId] ?: 0L) < FRIEND_CALL_COVERS_MS) return
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         runCatching { app.farhop.audio.Tones.alarm(attrs) }
         runCatching {
@@ -299,11 +316,12 @@ class MeshService : Service() {
             v?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 150, 400, 150, 800), -1))
         }
         val open = PendingIntent.getActivity(this, 7, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, "sos"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val where = if (ev.lat != null && ev.lon != null) " · position attached" else ""
+        val where = app.farhop.sos.SosPosition.sane(ev.lat, ev.lon, ev.accuracyM)?.let { " · at " + app.farhop.sos.SosPosition.describe(it.lat, it.lon, it.accuracyM, ev.fixAt, System.currentTimeMillis()) } ?: " · no position sent"
         val n = NotificationCompat.Builder(this, MeshApp.CHANNEL_SOS)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(if (ev.tier == 0) "SOS from ${ev.senderName}" else "SOS nearby")
             .setContentText((ev.note ?: "Someone needs help") + where + (ev.battery?.let { " · battery $it%" } ?: ""))
+            .setStyle(NotificationCompat.BigTextStyle().bigText((ev.note ?: "Someone needs help") + where + (ev.battery?.let { " · battery $it%" } ?: "")))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -317,6 +335,8 @@ class MeshService : Service() {
 
     companion object {
         private const val NOTIF_ID = 1001
+        /** The open-channel copy of a friend's call is not announced again for this long. */
+        private const val FRIEND_CALL_COVERS_MS = 60L * 60 * 1000
         const val ACTION_STOP = "app.farhop.STOP"
         const val ACTION_BOOST = "app.farhop.BOOST"
         const val ACTION_TALK_TOGGLE = "app.farhop.TALK_TOGGLE"

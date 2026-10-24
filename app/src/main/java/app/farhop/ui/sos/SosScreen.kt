@@ -93,7 +93,12 @@ fun SosScreen(container: AppContainer, onBack: () -> Unit, onOpenRadar: () -> Un
                         if (!Permissions.granted(context, Permissions.location)) {
                             Text("Allow location so friends know where you are.", style = MaterialTheme.typography.bodySmall, color = m.queued, modifier = Modifier.clickable { locLauncher.launch(Permissions.location.toTypedArray()) }.padding(vertical = 4.dp))
                         } else if (!container.sos.locator.enabled()) {
-                            Text("Location is off on this phone; the call still goes out without a position.", style = MaterialTheme.typography.bodySmall, color = m.queued)
+                            // The phone's own Location switch is off: no GPS at all. Say so, and offer the switch.
+                            Text(
+                                "Location is off on this phone, so the call goes out without a position. Tap to turn it on.",
+                                style = MaterialTheme.typography.bodySmall, color = m.queued,
+                                modifier = Modifier.clickable { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } }.padding(vertical = 4.dp),
+                            )
                         }
                         Box(
                             Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(999.dp)).background(m.danger).clickable {
@@ -117,7 +122,14 @@ fun SosScreen(container: AppContainer, onBack: () -> Unit, onOpenRadar: () -> Un
                                 if (a.lastSentAt > 0) append(", last ${formatRelative(a.lastSentAt)}")
                                 append(". ")
                                 val f = a.lastFix
-                                append(if (f != null) "Position attached (±${f.accuracyM} m${if (f.stale) ", older fix" else ""})." else "Waiting for a GPS fix; the call goes out without one.")
+                                append(
+                                    when {
+                                        f != null -> "Position sent: ${app.farhop.sos.SosPosition.describe(f.lat, f.lon, f.accuracyM, f.at, System.currentTimeMillis())}."
+                                        !container.sos.locator.permitted() -> "No position: location is not allowed for Farhop."
+                                        !container.sos.locator.enabled() -> "No position: Location is off on this phone."
+                                        else -> "Looking for a position; the call already went out without one."
+                                    },
+                                )
                                 a.note?.let { append(" Note: $it") }
                             },
                             style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f),
@@ -140,10 +152,11 @@ fun SosScreen(container: AppContainer, onBack: () -> Unit, onOpenRadar: () -> Un
 @Composable
 private fun SosRow(e: SosEventEntity, here: Locator.Fix?, onOpenRadar: () -> Unit) {
     val m = MaterialTheme.farhop
-    val hasPos = e.lat != null && e.lon != null
+    val context = LocalContext.current
+    val pos = app.farhop.sos.SosPosition.sane(e.lat, e.lon, e.accuracyM)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (e.cancelled) m.surface2 else m.danger.copy(alpha = 0.14f)).border(1.dp, if (e.cancelled) m.line else m.danger.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-            .clickable(enabled = hasPos, onClick = onOpenRadar).padding(14.dp),
+            .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Sos, contentDescription = null, tint = if (e.cancelled) m.textFaint else m.danger, modifier = Modifier.size(22.dp))
@@ -157,14 +170,33 @@ private fun SosRow(e: SosEventEntity, here: Locator.Fix?, onOpenRadar: () -> Uni
                 append(if (e.tier == 0) "From a friend, sealed" else "Heard on the air")
                 if (e.hops > 0) append(" · ${e.hops} hop${if (e.hops == 1) "" else "s"}")
                 e.battery?.let { append(" · battery $it%") }
-                if (hasPos && here != null) {
-                    val d = Locator.distanceM(here.lat, here.lon, e.lat!!, e.lon!!)
-                    append(" · ${Locator.describeDistance(d)} away, bearing ${Locator.bearingDeg(here.lat, here.lon, e.lat, e.lon).toInt()}°")
-                } else if (hasPos) append(" · position attached (open the radar)")
-                else append(" · no position")
+                if (pos == null) append(" · no position sent")
             },
             style = MaterialTheme.typography.bodySmall, color = m.textMuted,
         )
         e.note?.let { Spacer(Modifier.height(4.dp)); Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (pos != null) {
+            Spacer(Modifier.height(6.dp))
+            // Plain numbers first: they can be read out over a radio or typed into any map.
+            Text(
+                app.farhop.sos.SosPosition.describe(pos.lat, pos.lon, pos.accuracyM, e.fixAt, System.currentTimeMillis()),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), fontWeight = FontWeight.SemiBold,
+            )
+            if (here != null) Text(
+                "${Locator.describeDistance(Locator.distanceM(here.lat, here.lon, pos.lat, pos.lon))} from you, bearing ${Locator.bearingDeg(here.lat, here.lon, pos.lat, pos.lon).toInt()}°",
+                style = MaterialTheme.typography.bodySmall, color = m.textMuted,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.TextButton(onClick = {
+                    val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.farhop.sos.SosPosition.geoUri(pos.lat, pos.lon, "SOS " + e.senderName)))
+                    if (runCatching { context.startActivity(i) }.isFailure) android.widget.Toast.makeText(context, "No maps app on this phone; read out the numbers above.", android.widget.Toast.LENGTH_LONG).show()
+                }) { Text("Open in maps", color = m.danger) }
+                androidx.compose.material3.TextButton(onClick = onOpenRadar) { Text("Radar", color = m.danger) }
+                androidx.compose.material3.TextButton(onClick = {
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("SOS position", app.farhop.sos.SosPosition.coords(pos.lat, pos.lon)))
+                }) { Text("Copy", color = m.danger) }
+            }
+        }
     }
 }

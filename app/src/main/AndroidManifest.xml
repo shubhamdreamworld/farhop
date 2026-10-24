@@ -24,6 +24,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- So an SOS repeated after leaving the screen still carries a fresh position (read only for the user's own alerts). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Asked once in onboarding so the mesh is not killed in the background (allowed for messengers without push). -->
@@ -39,6 +41,8 @@
     <queries>
         <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <intent><action android:name="android.media.action.VIDEO_CAPTURE" /></intent>
+        <!-- "Open in maps" on an SOS position: to know whether any maps app takes a geo: link. -->
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>
     </queries>
 
     <application
@@ -68,7 +72,7 @@
         <service
             android:name=".service.MeshService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|microphone" />
+            android:foregroundServiceType="connectedDevice|microphone|location" />
 
         <!-- After a reboot or an update: remind the user the mesh is off until the passcode is entered. -->
         <receiver

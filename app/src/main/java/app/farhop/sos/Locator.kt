@@ -21,6 +21,9 @@ import kotlin.coroutines.resume
 class Locator(private val context: Context) {
     class Fix(val lat: Double, val lon: Double, val accuracyM: Int, val at: Long, val stale: Boolean)
 
+    /** Tests only: a fix to report instead of the radio (the phones' own location switch stays as the owner set it). */
+    @Volatile internal var fake: Fix? = null
+
     private val lm get() = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
     fun permitted(): Boolean =
@@ -32,6 +35,7 @@ class Locator(private val context: Context) {
     /** The best cached fix, if any, without waiting for the GPS. */
     @Suppress("MissingPermission")
     fun lastKnown(): Fix? {
+        fake?.let { return it }
         if (!permitted()) return null
         val m = lm ?: return null
         val best = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
@@ -48,6 +52,7 @@ class Locator(private val context: Context) {
      */
     @Suppress("MissingPermission")
     suspend fun current(timeoutMs: Long = 15_000L): Fix? {
+        fake?.let { return it }
         if (!permitted() || !enabled()) return lastKnown()
         val m = lm ?: return lastKnown()
         val providers = buildList {

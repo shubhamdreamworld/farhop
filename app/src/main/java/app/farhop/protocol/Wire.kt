@@ -335,6 +335,8 @@ class SosBody(
     val at: Long,
     /** True when the alarm was cancelled ("I am fine now"). */
     val cancel: Boolean = false,
+    /** When the position was fixed (a cached fix can be much older than [at]). Absent on old builds. */
+    val fixAt: Long? = null,
 )
 
 /** A pin or a live-position ping. [kind]: 0 = where I am, 1 = rendezvous, 2 = hazard, 3 = camp. */
