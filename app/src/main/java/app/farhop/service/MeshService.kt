@@ -88,6 +88,10 @@ class MeshService : Service() {
                 MeshApp.container(this).let { if (it.vault.isUnlocked) it.walkie.toggle() }
                 return actionDone()
             }
+            ACTION_IM_OK -> {
+                MeshApp.container(this).let { if (it.vault.isUnlocked) it.safety.imOk() }
+                return actionDone()
+            }
             ACTION_ACCEPT -> {
                 // "Accept" on a friend-request notification: say yes without opening the app.
                 val id = intent.getStringExtra(MainActivity.EXTRA_CONTACT_ID)
@@ -114,6 +118,7 @@ class MeshService : Service() {
         container.engine.start()
         scope.launch { container.engine.incoming.collect { notifyIncoming(it) } }
         container.sos.start()
+        container.safety.start()
         scope.launch {
             // Radio mode: a voice note from a starred friend plays out loud as soon as it is whole.
             container.engine.mediaArrived.collect { a ->
@@ -316,6 +321,7 @@ class MeshService : Service() {
         const val ACTION_BOOST = "app.farhop.BOOST"
         const val ACTION_TALK_TOGGLE = "app.farhop.TALK_TOGGLE"
         const val ACTION_ACCEPT = "app.farhop.ACCEPT"
+        const val ACTION_IM_OK = "app.farhop.IM_OK"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java))

@@ -5,6 +5,7 @@ import app.farhop.ai.MeshAi
 import app.farhop.ai.AiRequester
 import app.farhop.ai.GeminiNano
 import app.farhop.ai.LocalModel
+import app.farhop.safety.SafetyController
 import app.farhop.research.ResearchLog
 import android.content.Context
 import app.farhop.audio.PttEngine
@@ -142,6 +143,8 @@ class AppContainer(context: Context) {
             w.micAllowed = { appForeground.value || micServiceReady.value }
         }
     }
+    /** Check-in timer and fall detection, for this phone's own user (off until turned on). */
+    val safety by lazy { SafetyController(app, scope, engine = { engine }, locator = { sos.locator }) }
     val messages by lazy { MessagesRepository(db, vault, engine) }
 
     /** Keystore level shown in Settings; the vault key is the one that matters now. */

@@ -169,6 +169,9 @@ fun SettingsScreen(vm: MeshViewModel, state: MeshUiState, container: app.farhop.
                 }
             }
 
+            SectionLabel("Safety", Modifier.padding(top = 12.dp))
+            SafetyCard(container)
+
             SectionLabel("On-device AI", Modifier.padding(top = 12.dp))
             AiCard(vm, container, s.aiHelp)
 
@@ -605,6 +608,90 @@ private fun SliderRow(title: String, value: String, current: Float, range: Close
             colors = SliderDefaults.colors(thumbColor = m.signal, activeTrackColor = m.signal, inactiveTrackColor = m.surface4),
         )
     }
+}
+
+/**
+ * Check-in timer and fall detection for the person holding this phone. Off until used; the
+ * alert goes only to the friends ticked here, over the mesh.
+ */
+@Composable
+private fun SafetyCard(container: app.farhop.AppContainer) {
+    val m = MaterialTheme.farhop
+    val safety = container.safety
+    val st by safety.state.collectAsStateWithLifecycle()
+    val chosen by safety.contacts.collectAsStateWithLifecycle()
+    val fall by safety.fallDetection.collectAsStateWithLifecycle()
+    val friends by remember { container.db.contacts().observeFriends() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var askFall by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(st) { while (st is app.farhop.safety.SafetyState.Counting) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000) } }
+    val picked = friends.filter { it.nodeId in chosen }
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+        Column {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Check-in timer", style = MaterialTheme.typography.titleSmall)
+                when (val s = st) {
+                    is app.farhop.safety.SafetyState.Counting -> {
+                        val left = ((s.deadline - now) / 1000).coerceAtLeast(0)
+                        Text(
+                            (if (s.reason == app.farhop.safety.AlertReason.POSSIBLE_FALL) "Possible fall. Alert in " else "Alert in ") +
+                                "%d:%02d:%02d".format(left / 3600, left / 60 % 60, left % 60) + " unless you tap I'm OK.",
+                            style = MaterialTheme.typography.bodyMedium, color = m.signal,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ModeChip("I'm OK", false) { safety.imOk() }
+                            if (s.reason == app.farhop.safety.AlertReason.MISSED_CHECK_IN) ModeChip("+30 min", false) { safety.extend(30 * 60_000L) }
+                        }
+                    }
+                    is app.farhop.safety.SafetyState.Alerted -> {
+                        Text("Alert sent to ${s.sentTo} friend${if (s.sentTo == 1) "" else "s"} at ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(s.at))}.", style = MaterialTheme.typography.bodyMedium, color = m.danger)
+                        ModeChip("I'm OK, tell them", false) { safety.imOk() }
+                    }
+                    app.farhop.safety.SafetyState.Idle -> {
+                        Text(
+                            if (picked.isEmpty()) "Pick who gets the alert below, then start a timer. If you don't tap I'm OK in time, they get an alert with your last known position."
+                            else "If you don't tap I'm OK in time, ${picked.joinToString { it.name }} get an alert with your last known position. Your phone rings a minute before.",
+                            style = MaterialTheme.typography.bodySmall, color = m.textMuted,
+                        )
+                        if (picked.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((label, mins) in listOf("30 min" to 30, "1 h" to 60, "2 h" to 120, "4 h" to 240)) ModeChip(label, false) { safety.startCheckIn(mins * 60_000L) }
+                        }
+                    }
+                }
+            }
+            Hairline()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text("Who gets the alert", style = MaterialTheme.typography.titleSmall)
+                if (friends.isEmpty()) Text("Add a friend first.", style = MaterialTheme.typography.bodySmall, color = m.textMuted)
+                for (f in friends) Row(
+                    Modifier.fillMaxWidth().clickable { safety.setContacts(if (f.nodeId in chosen) chosen - f.nodeId else chosen + f.nodeId) }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Checkbox(checked = f.nodeId in chosen, onCheckedChange = { on -> safety.setContacts(if (on) chosen + f.nodeId else chosen - f.nodeId) })
+                    Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Hairline()
+            ToggleRow(
+                "Fall detection (beta)",
+                "If this phone feels a hard fall and then lies still, it asks \"Are you OK?\" for a minute, then alerts the friends above. Uses the motion sensor while Farhop runs; nothing is recorded.",
+                fall,
+            ) { on -> if (on) askFall = true else safety.setFallDetection(false) }
+        }
+    }
+    if (askFall) AlertDialog(
+        onDismissRequest = { askFall = false },
+        title = { Text("Turn on fall detection?") },
+        text = {
+            Text(
+                "This is for you, the person carrying this phone. Farhop watches this phone's motion sensor for a hard fall followed by stillness. " +
+                    "Then it rings and asks if you are OK; if you don't answer within a minute, the friends you ticked get an alert with your last known position.\n\n" +
+                    "Motion is never stored or sent. It uses a little battery while Farhop runs. It can miss a fall or ring after a hard drop of the phone.",
+            )
+        },
+        confirmButton = { TextButton(enabled = picked.isNotEmpty(), onClick = { askFall = false; safety.setFallDetection(true) }) { Text(if (picked.isEmpty()) "Pick a friend first" else "Turn on", color = m.signal) } },
+        dismissButton = { TextButton(onClick = { askFall = false }) { Text("Cancel") } },
+    )
 }
 
 /**

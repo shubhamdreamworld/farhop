@@ -1717,6 +1717,24 @@ class MeshEngine(
         return true || any
     }
 
+    /**
+     * A personal alert (missed check-in, possible fall) to the friends the user chose, sealed to
+     * each like an SOS parcel but never on the open channel: it is for them, not for everyone.
+     * Returns how many friends it was sealed for.
+     */
+    suspend fun sendSosTo(body: SosBody, contactIds: Set<String>): Int {
+        val me = identityStore.current ?: return 0
+        val settings = settingsRepo.current()
+        val payload = Payload(senderSignPub = me.signPub, senderName = me.name, sos = body)
+        var n = 0
+        for (f in db.contacts().friends().filter { it.nodeId in contactIds && !it.blocked }) {
+            seal(me, f.target(), BundleKind.SOS, payload, settings, copies = BundleCodec.MAX_COPIES, ttlMillis = SOS_TTL_MS, maxHops = BundleCodec.MAX_HOPS_CAP, useChain = false)
+                ?.let { storeBundle(it, BundleOrigin.LOCAL, receivedFrom = null); n++ }
+        }
+        post { pushToAllLinks() }
+        return n
+    }
+
     private suspend fun recordSos(senderId: String, senderName: String, body: SosBody, tier: Int, bundle: Bundle) {
         if (body.cancel) { db.sos().cancelFrom(senderId); return }
         val ev = SosEventEntity(bundle.h.id.toHex(), senderId, senderName, body.lat, body.lon, body.accuracyM, body.battery, body.note?.take(200), body.at.coerceAtMost(System.currentTimeMillis()), tier, hops = bundle.hops)

@@ -68,16 +68,31 @@ class AiModelTest {
             if (c.localModel.status.value != AiStatus.DOWNLOADING) tap("Download (${spec.mb} MB)")
             val t0 = System.currentTimeMillis()
             log("downloading ${spec.label} (${spec.mb} MB) from Settings")
+            // Watch the model, not the screen: a 1.5 GB download outlasts many screen redraws.
             var lastPct = -1
-            compose.waitUntil(40 * 60_000L) {
+            val deadline = System.currentTimeMillis() + 60 * 60_000L
+            while (!c.localModel.downloaded(spec)) {
+                check(System.currentTimeMillis() < deadline) { "download not finished in an hour" }
+                check(c.localModel.status.value == AiStatus.DOWNLOADING || c.localModel.downloaded(spec)) { "download stopped: ${c.localModel.status.value}" }
                 val pct = (c.localModel.progress.value * 100).toInt()
                 if (pct / 10 != lastPct / 10) { lastPct = pct; log("download $pct %") }
-                has("Downloaded ·")
+                Thread.sleep(2_000)
             }
             log("downloaded ${spec.label} in ${(System.currentTimeMillis() - t0) / 1000} s, ${c.localModel.sizeMb(spec)} MB on the phone")
         } else log("${spec.label} already downloaded (${c.localModel.sizeMb(spec)} MB)")
-        tap("Downloaded ·")
-        Thread.sleep(2_000) // the picture of the screen, if wanted
+        compose.waitUntil(30_000) { has("Downloaded ·") }
+        log("Settings shows: Downloaded · ${c.localModel.sizeMb(spec)} MB")
+    }
+
+    /** `-e ai cancel`: stops a running model download (what the Cancel button under the progress bar does). */
+    @Test
+    fun cancelDownload() {
+        assumeTrue(args.getString("ai") == "cancel")
+        val c = MeshApp.container(compose.activity)
+        log("status before: ${c.localModel.status.value}")
+        c.localModel.cancelDownload()
+        Thread.sleep(2_000)
+        log("status after cancel: ${c.localModel.status.value}; ${c.localModel.spec.value.label} downloaded=${c.localModel.downloaded(c.localModel.spec.value)}")
     }
 
     @Test
