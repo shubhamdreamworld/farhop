@@ -1,24 +1,21 @@
 package app.farhop.ui.qr
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Base64
 import app.farhop.protocol.ContactCard
 import app.farhop.protocol.Wire
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Contact cards travel as `farhop://c?d=<base64url(CBOR ContactCard)>`.
- * Scanning uses Google's code scanner so the app needs no camera permission
- * and ships no camera UI of its own.
+ * Codes are drawn and read with ZXing on the phone ([ScanActivity], [QrDecoder]); no Google
+ * scanner module, no Play services, nothing leaves the device.
  */
 object Qr {
     private const val PREFIX = "farhop://c?d="
@@ -68,19 +65,22 @@ object Qr {
     sealed interface ScanResult {
         class Scanned(val text: String) : ScanResult
         data object Cancelled : ScanResult
-        /** No scanner on this phone (no Google Play services / scanner module) or it failed. */
+        /** The user refused the camera permission; the callers say how to allow it. */
+        data object CameraDenied : ScanResult
+        /** No camera on this phone, or it could not be opened. */
         class Unavailable(val reason: String) : ScanResult
     }
 
-    /** Opens the system scanner. The result tells cancel and "cannot scan here" apart so the UI can say so. */
-    suspend fun scan(context: Context): ScanResult = suspendCancellableCoroutine { cont ->
+    /**
+     * Opens Farhop's scanner screen and waits for one code. The result tells cancel, a refused
+     * camera permission and "cannot scan here" apart so the UI can say so.
+     */
+    suspend fun scan(context: Context): ScanResult {
         app.farhop.MeshApp.container(context).ownActivityInFront = true
-        val options = GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .build()
-        GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { if (cont.isActive) cont.resume(it.rawValue?.let { t -> ScanResult.Scanned(t) } ?: ScanResult.Cancelled) }
-            .addOnCanceledListener { if (cont.isActive) cont.resume(ScanResult.Cancelled) }
-            .addOnFailureListener { e -> if (cont.isActive) cont.resume(ScanResult.Unavailable(e.message ?: "scanner unavailable")) }
+        ScanActivity.pending?.complete(ScanResult.Cancelled)
+        val deferred = CompletableDeferred<ScanResult>()
+        ScanActivity.pending = deferred
+        context.startActivity(Intent(context, ScanActivity::class.java))
+        return deferred.await()
     }
 }

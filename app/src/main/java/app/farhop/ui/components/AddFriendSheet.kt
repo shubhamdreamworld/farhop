@@ -73,6 +73,7 @@ fun AddFriendSheet(container: AppContainer, me: LocalIdentity?, onCreateGroup: (
                     val raw = when (val s = Qr.scan(context)) {
                         is Qr.ScanResult.Scanned -> s.text
                         Qr.ScanResult.Cancelled -> return@launch
+                        Qr.ScanResult.CameraDenied -> { Toast.makeText(context, "Farhop needs the camera to read a code. Allow Camera for Farhop in the phone's Settings, or turn on \"Let new people find me\" on both phones and add each other from the People tab.", Toast.LENGTH_LONG).show(); return@launch }
                         is Qr.ScanResult.Unavailable -> { Toast.makeText(context, "Scanning isn't available on this phone. Turn on \"Let new people find me\" on both phones and add each other from the People tab instead.", Toast.LENGTH_LONG).show(); return@launch }
                     }
                     Qr.decodeTrip(raw)?.let { pack ->

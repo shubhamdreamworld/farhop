@@ -153,6 +153,7 @@ fun ContactScreen(
                             val raw = when (val s = Qr.scan(context)) {
                                 is Qr.ScanResult.Scanned -> s.text
                                 Qr.ScanResult.Cancelled -> return@launch
+                                Qr.ScanResult.CameraDenied -> { snackbar.showSnackbar("Farhop needs the camera to read a code. Allow Camera for Farhop in the phone's Settings, or compare the fingerprints below in person and tap Mark as verified."); return@launch }
                                 is Qr.ScanResult.Unavailable -> { snackbar.showSnackbar("Scanning isn't available on this phone. Compare the fingerprints below in person and tap Mark as verified instead."); return@launch }
                             }
                             val card = Qr.decodeCard(raw)

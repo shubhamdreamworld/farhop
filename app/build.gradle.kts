@@ -18,8 +18,8 @@ android {
         // Bluetooth/Wi-Fi permission handling. Older phones are out of scope for now.
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4.0"
+        versionCode = 8
+        versionName = "0.4.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -80,6 +80,13 @@ android {
     }
 }
 
+// Google's "Firelog" usage-reporting transport, which ML Kit (Gemini Nano) pulls in, is kept out
+// of every configuration. The classes ML Kit resolves at start-up are provided as no-ops in
+// src/main/java/com/google/android/datatransport (see TransportRuntime.java and TransportStubTest).
+configurations.all {
+    exclude(group = "com.google.android.datatransport")
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
     arg("room.generateKotlin", "true")
@@ -117,8 +124,13 @@ dependencies {
     implementation(libs.kotlinx.serialization.cbor)
 
     implementation(libs.play.services.nearby)
-    implementation(libs.play.services.code.scanner)
+    // QR codes are drawn and read on the phone: ZXing core for both, CameraX for the viewfinder.
+    // (Google's play-services-code-scanner was dropped: it carried the Firelog usage transport.)
     implementation(libs.zxing.core)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
     implementation(libs.bouncycastle.bcprov)
     implementation(libs.sqlcipher.android)
     // On-device AI (Gemini Nano via Android AICore) where the phone has it; see app.farhop.ai.

@@ -22,7 +22,7 @@ and tiered on-device AI over the mesh.
 ## Build and test
 
 ```
-JAVA_HOME=/d/tools/jdk17 ./gradlew :app:testDebugUnitTest              # 143 unit tests, all passing (30 Oct 2026)
+JAVA_HOME=/d/tools/jdk17 ./gradlew :app:testDebugUnitTest              # 150 unit tests, all passing (30 Oct 2026; on this PC JAVA_HOME="/c/Program Files/Microsoft/jdk-17.0.20.8-hotspot")
 JAVA_HOME=/d/tools/jdk17 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
@@ -113,6 +113,42 @@ so only a debug APK was built). See `CHANGELOG.md`.
   fix (a different `.task` build or a repetition/temperature setting) is the only route.
 - **README "What touches the internet"** written from the merged manifest and the code (item 6
   below), without the airplane-mode citation: that run has not happened.
+
+## 30 Oct 2026 (later) — Google's Firelog transport removed; own QR scanner; 0.4.2 (this PC, no phone)
+
+Owner's decision: the brand promise "no telemetry" must be literally true. Committed locally on
+`main`, not pushed. See `CHANGELOG.md` 0.4.2 and README "What touches the internet".
+
+- **Code Scanner → own scanner.** `play-services-code-scanner` removed (took `mlkit:common` 18.11.0
+  via it, `vision-common`, `barcode-scanning-common` and the `com.google.mlkit.vision.DEPENDENCIES`
+  manifest hint with it). New `ui/qr/ScanActivity.kt` (CameraX 1.6.2 `PreviewView` + `ImageAnalysis`,
+  back camera, 1280×720 analysis, KEEP_ONLY_LATEST) and `ui/qr/QrDecoder.kt` (ZXing `QRCodeReader`
+  on the Y plane, `ALSO_INVERTED`). `Qr.scan(context)` keeps its signature; the result goes through
+  `ScanActivity.pending` (a `CompletableDeferred`). New `ScanResult.CameraDenied`; both callers
+  (`AddFriendSheet`, `ContactScreen`) say how to allow the camera. Manifest: `CAMERA` permission,
+  `camera.any required=false`, the activity (`Theme.Farhop`). `ownActivityInFront` is still set so
+  the auto-lock does not fire on return.
+- **Gemini Nano without the transport.** `configurations.all { exclude(group =
+  "com.google.android.datatransport") }` plus the no-op stub in
+  `app/src/main/java/com/google/android/datatransport/` (11 Java files; what ML Kit calls was read
+  from `javap -c` of `mlkit_common.zzsp/zzsm/zzsn` and `mlkit_genai_prompt.zzavi/zzave/zzavh`: only
+  `TransportRuntime.initialize/getInstance/newFactory(Destination)`, `CCTDestination.INSTANCE
+  .getSupportedEncodings()`, `Encoding.of`, `TransportFactory.getTransport(4 args)`,
+  `Transport.send`, `Event.ofTelemetry`; no cast to a transport internal). `firebase-components`
+  (ML Kit DI, 13 classes) and `firebase-encoders*` (ML Kit's own record serialisation, 210 + 252
+  classes) are not transport-only and stay. R8: `-keep class com.google.android.datatransport.** { *; }`.
+- **Verified here:** 150 unit tests pass (143 + `TransportStubTest` 4 + `QrZxingTest` 3);
+  `lintDebug` 0 errors / 55 warnings; `lintVitalRelease` passes inside `assembleRelease`; release
+  tree has 0 `datatransport|firelog|code-scanner` lines; release `classes.dex`: `firebaselogging`
+  0, `transport-backend-cct` 0, `clearcut` 0, Code Scanner names 0, `firelog` 3 (ML Kit's
+  `enableFirelog` / `firelogEventType` option names), `com/google/android/datatransport/` = the 14
+  stub class names only; merged release manifest: no transport service/receiver, `INTERNET` from
+  MapLibre only, `CAMERA` added (ours). Debug APK 274.7 MB, unsigned release 96.1 MB.
+- **Not verified (no phone):** the scanner on a real camera (both Add-friend and Contact → Scan
+  theirs, and a trip pack), and that Gemini Nano on the Motorola still answers with the stub (the
+  bytecode says it will; a first-use crash would show in logcat as `NoSuchMethodError` /
+  `NoClassDefFoundError` under `com.google.android.datatransport`).
+- **0.4.2 / versionCode 8**, `docs/release-notes-0.4.2.md`. New signing key (see README "Build").
 
 ## To do next (tomorrow), in this order
 

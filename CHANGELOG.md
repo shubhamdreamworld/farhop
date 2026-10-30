@@ -3,7 +3,35 @@
 Release notes for each shipped version are in `docs/release-notes-<version>.md`; this file
 carries what has changed since the last one.
 
-## Unreleased (after 0.4.0, schema 8)
+## 0.4.2 (versionCode 8, schema 8) — 30 October 2026
+
+**0.4.2 is signed with a new key; uninstall the previous version before installing.** (The old
+signing key is on another machine; the owner chose a fresh key for this and later builds.)
+
+### Privacy
+- **Google's usage-reporting transport is out of the APK.** Up to 0.4.0 the build carried
+  `com.google.android.datatransport:transport-{api,runtime,backend-cct}` ("Firelog"), pulled in by
+  the Play-services Code Scanner and by ML Kit (Gemini Nano), through which those libraries report
+  their use to Google. Now: the Code Scanner is gone (below), the transport is excluded from every
+  configuration, and the eleven classes ML Kit still calls by name at start-up are provided by a
+  no-op stub (`app/src/main/java/com/google/android/datatransport/`) with no network, storage or
+  scheduling code at all (`TransportStubTest`: ML Kit's exact call sequence completes; no
+  `java.net` / `android.net` / HTTP reference anywhere in the package). The release dependency
+  tree has no `datatransport` entry; in the release APK the only `datatransport` names are the
+  stub's, `firebaselogging` / `transport-backend-cct` / `clearcut` / Code Scanner strings are 0,
+  and the three remaining `firelog` strings are ML Kit's own option names (`enableFirelog`,
+  `firelogEventType`). ML Kit's `firebase-components` and `firebase-encoders*` stay: they are its
+  dependency injection and record serialisation, not transport. README "What touches the
+  internet" is rewritten accordingly.
+- **The QR scanner is Farhop's own** (`ui/qr/ScanActivity.kt`, `QrDecoder.kt`): a CameraX
+  viewfinder and ZXing (`com.google.zxing:core`, already used to draw the codes) read the code on
+  the phone. The Play-services Code Scanner (`play-services-code-scanner`, which also brought
+  `mlkit:common`, `vision-common`, `barcode-scanning-common`) is removed, as is the
+  `com.google.mlkit.vision.DEPENDENCIES` manifest hint. Same flow as before (Add a friend → Scan
+  their code; a contact's Scan theirs; trip packs); one visible change: Farhop asks for the
+  **Camera** permission the first time you scan, and says what to do if you refuse it.
+  `QrZxingTest` draws a contact card and a trip pack as QR codes and reads them back through the
+  decoder, including a 960×720 camera-sized frame.
 
 ### Fixed
 - **An app update can no longer wipe the database.** `MeshDatabase.build` asked Room for

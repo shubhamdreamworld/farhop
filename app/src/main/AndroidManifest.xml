@@ -33,6 +33,10 @@
     <!-- Only to post "Farhop is off, enter your passcode" after a restart; nothing starts by itself. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Farhop's own QR scanner (ZXing on the phone; replaced Google's Code Scanner). Asked only when you tap Scan. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -69,6 +73,12 @@
             </intent-filter>
         </activity>
 
+        <!-- QR scanner: CameraX + ZXing, entirely on the phone. -->
+        <activity
+            android:name=".ui.qr.ScanActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Farhop" />
+
         <service
             android:name=".service.MeshService"
             android:exported="false"
@@ -103,10 +113,5 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-
-        <!-- Google Code Scanner module hint (QR verification). -->
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="barcode_ui" />
     </application>
 </manifest>

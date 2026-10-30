@@ -129,33 +129,57 @@ every network call in the code:
 |---|---|---|
 | **Optional AI model download** (Settings → On-device AI → Download) | Only when you tap Download; never by itself | Hugging Face (`huggingface.co`, `litert-community`), through Android's own DownloadManager, with the file's SHA-256 checked afterwards (`ai/LocalModel.kt`) |
 | **Gemini Nano** (tier A phones only) | Android's AICore fetches or updates the model itself | Google, via Play services; Farhop only asks AICore whether the model is ready |
-| **Google Play services** (Nearby Connections, the QR code scanner module) | Google's own update traffic, outside Farhop's control | Google |
+| **Google Play services** (Nearby Connections) | Google's own update traffic, outside Farhop's control | Google |
 
-Everything else — messages, voice, walkie-talkie, photos, SOS, radar, maps, AI over the mesh —
-uses only Bluetooth, Wi-Fi Aware and Wi-Fi Direct between phones. Maps come from `.mbtiles`
-packs you import; Farhop never fetches a tile. There is no server of ours, no account, no
-telemetry, no crash reporting and no analytics library in the APK.
+Everything else — messages, voice, walkie-talkie, photos, QR codes, SOS, radar, maps, AI over
+the mesh — uses only Bluetooth, Wi-Fi Aware and Wi-Fi Direct between phones. Maps come from
+`.mbtiles` packs you import; Farhop never fetches a tile. There is no server of ours, no
+account, no telemetry, no crash reporting and no analytics library in the APK.
 
 **Permissions.** Farhop's own manifest does not declare `INTERNET`. The merged manifest
-(checked 30 Oct 2026, `app/build/outputs/logs/manifest-merger-debug-report.txt`) carries it
-because `org.maplibre.gl:android-sdk` (the offline map renderer) declares it, as does Google's
-`transport-backend-cct`; `ACCESS_NETWORK_STATE` comes from MapLibre and `play-services-nearby`.
-`DownloadManager` also requires the caller to hold `INTERNET` for the one optional model
-download above. MapLibre is only ever given `.mbtiles` files; no tile server is configured.
+(checked 30 Oct 2026, `app/build/outputs/logs/manifest-merger-release-report.txt`) carries it
+because `org.maplibre.gl:android-sdk` (the offline map renderer) declares it;
+`ACCESS_NETWORK_STATE` comes from MapLibre and `play-services-nearby`. `DownloadManager` also
+requires the caller to hold `INTERNET` for the one optional model download above. MapLibre is
+only ever given `.mbtiles` files; no tile server is configured. `CAMERA` (new in 0.4.2) is
+Farhop's own, for its QR scanner, and is asked for only when you tap Scan.
 
-**Google's logging transport.** The dependency tree (`./gradlew :app:dependencyInsight
---dependency com.google.android.datatransport --configuration debugRuntimeClasspath`) contains
+**Google's logging transport: gone (0.4.2).** Until 0.4.0 the APK carried
 `com.google.android.datatransport:transport-{api,runtime,backend-cct}` — Google's "Firelog"
-event transport — pulled in directly by `play-services-code-scanner` (the QR scanner),
-`com.google.mlkit:common`, `vision-common` and `genai-prompt` (Gemini Nano). It is how ML Kit
-and the Code Scanner report their own usage to Google when Play services is present; Farhop
-itself never calls it. It is **not excluded** from the build: those libraries reference it
-from their start-up code, so an `exclude group` would compile but could crash the QR scanner
-and the AI tier A on first use, and that cannot be verified without a phone. The honest fix,
-when the owner wants it, is to drop the Code Scanner for the ZXing scanner already in the APK
-(`com.google.zxing:core`) and make Gemini Nano optional; then all four libraries, and the
-transport with them, leave the build. Until then this is the one Google component in Farhop
-that can talk to Google on its own.
+event transport, through which ML Kit and the Play-services Code Scanner report their own usage
+to Google. Two things removed it:
+
+1. **The QR scanner is Farhop's own.** `play-services-code-scanner` (and with it `mlkit:common`,
+   `vision-common`, `barcode-scanning-common`) is out of the build. Codes are read by ZXing
+   (`com.google.zxing:core`, Apache-2.0, already used to draw them) from a CameraX viewfinder
+   (`ui/qr/ScanActivity.kt`, `QrDecoder.kt`); the decoding is unit-tested on generated codes
+   (`QrZxingTest`). The phone asks for the camera permission the first time you scan.
+2. **Gemini Nano keeps working without the transport.** `mlkit:genai-prompt` still needs
+   `mlkit:common`, whose logger calls the transport by name at start-up. The transport library is
+   excluded from every configuration (`configurations.all { exclude(group =
+   "com.google.android.datatransport") }`, `app/build.gradle.kts`) and replaced by a **no-op
+   stub** in `app/src/main/java/com/google/android/datatransport/`: exactly the eleven classes ML
+   Kit's bytecode resolves (`TransportRuntime`, `TransportFactory`, `Transport`, `Event`,
+   `Encoding`, `Priority`, `Transformer`, `TransportScheduleCallback`, `Destination`,
+   `EncodedDestination`, `CCTDestination`), every method of which does nothing. There is no
+   network code, no storage and no scheduler in the stub; `TransportStubTest` runs ML Kit's exact
+   start-up and logging sequence against it and checks, by reading the sources and by reflection,
+   that nothing in the package reaches `java.net`, `android.net` or any HTTP client. R8 keeps the
+   stub under its own names (`proguard-rules.pro`).
+
+What remains of Google in the APK: Play services Nearby (the radios), the Gemini Nano client
+(`mlkit:genai-prompt`, `genai-common`, `common`) and ML Kit's helpers `firebase-components`
+(its dependency injection) and `firebase-encoders*` (it serialises its log records with them
+before handing them to the — now silent — transport). None of these opens a connection of its
+own. Checked on the release APK's `classes.dex` (30 Oct 2026, `strings | grep`): 0
+`firebaselogging`, 0 `transport-backend-cct`, 0 `clearcut`, 0 `codescanner` / `GmsBarcodeScan`
+/ `mlkit_code_scanner`; the only `com/google/android/datatransport/` names are the 14 stub
+classes above (`TransportRuntime$NoOpFactory`, `Event$Simple`, …). Three strings still contain
+`firelog`: `enableFirelog`, `firelogEventType` and their `MLKitLoggingOptions{… enableFirelog=true
+…}` description, which are ML Kit's own option names (its logger is "on", and hands every record
+to the stub, which drops it). The release dependency tree has no `datatransport` entry; the
+merged release manifest has no transport component (its `JobInfoSchedulerService`, alarm
+receiver and `TransportBackendDiscovery` are gone) and `INTERNET` now comes from MapLibre alone.
 
 ## What is deliberately not here yet
 
@@ -176,6 +200,12 @@ that can talk to Google on its own.
 
 Needs JDK 17+ and the Android SDK (compileSdk 36). Install on **two or more physical
 phones** — the emulator has no Bluetooth/Wi-Fi peers.
+
+**0.4.2 is signed with a new key; uninstall the previous version before installing.** The key
+was created on 30 Oct 2026 (`keystore/farhop-release.jks`, alias `Farhop`, RSA 4096; both it and
+`keystore.properties` are git-ignored); the earlier key stays on the owner's other machine and is
+not used again. `./gradlew :app:assembleRelease` signs with it when `keystore.properties` is
+present and produces an unsigned APK otherwise.
 
 ## Layout
 

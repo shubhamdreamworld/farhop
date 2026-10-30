@@ -25,6 +25,11 @@
 -keep class net.zetetic.database.** { *; }
 -keep class net.sqlcipher.** { *; }
 
+# No-op stand-in for Google's Firelog transport (src/main/java/com/google/android/datatransport),
+# which ML Kit's logger calls by name at start-up. Kept whole, under its own names, so those calls
+# always resolve and the APK can be checked for the stub.
+-keep class com.google.android.datatransport.** { *; }
+
 # MediaPipe LLM Inference (downloaded on-device model): JNI and protobuf-lite reflection.
 -keep class com.google.mediapipe.** { *; }
 -dontwarn com.google.mediapipe.**
