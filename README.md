@@ -12,7 +12,7 @@ other Farhop phones until it meets its recipient.
 | Platform | Android 10+ (API 29), Kotlin, Jetpack Compose |
 | Radios | Bluetooth, BLE, Wi-Fi Direct/hotspot/LAN via Google Nearby Connections (P2P cluster) |
 | Crypto | X25519 · Ed25519 · HKDF-SHA256 · ChaCha20-Poly1305 (Bouncy Castle), Android Keystore for keys at rest |
-| Storage | Room/SQLite with field-level encryption, DataStore for settings |
+| Storage | Room/SQLite (SQLCipher, frozen schemas + migrations: an update never wipes data), DataStore for settings |
 | Wire format | CBOR (kotlinx.serialization) |
 | DTN model | Encounter-based store-carry-forward inspired by RFC 9171 |
 
@@ -118,6 +118,45 @@ design follows (DTN routing, interruption-tolerant transfer, low-bitrate voice,
 asynchronous PQ/forward-secret messaging, relay-abuse defences, battery,
 private identification), with the raw cited notes in `research_notes/`.
 
+## What touches the internet
+
+Farhop is built to work with the internet off, and almost all of it never touches the
+network at all. This is the complete list, from the merged `AndroidManifest.xml` of a debug
+build (`app/build/intermediates/merged_manifests/debug/AndroidManifest.xml`) and a read of
+every network call in the code:
+
+| What | When | Where it goes |
+|---|---|---|
+| **Optional AI model download** (Settings → On-device AI → Download) | Only when you tap Download; never by itself | Hugging Face (`huggingface.co`, `litert-community`), through Android's own DownloadManager, with the file's SHA-256 checked afterwards (`ai/LocalModel.kt`) |
+| **Gemini Nano** (tier A phones only) | Android's AICore fetches or updates the model itself | Google, via Play services; Farhop only asks AICore whether the model is ready |
+| **Google Play services** (Nearby Connections, the QR code scanner module) | Google's own update traffic, outside Farhop's control | Google |
+
+Everything else — messages, voice, walkie-talkie, photos, SOS, radar, maps, AI over the mesh —
+uses only Bluetooth, Wi-Fi Aware and Wi-Fi Direct between phones. Maps come from `.mbtiles`
+packs you import; Farhop never fetches a tile. There is no server of ours, no account, no
+telemetry, no crash reporting and no analytics library in the APK.
+
+**Permissions.** Farhop's own manifest does not declare `INTERNET`. The merged manifest
+(checked 30 Oct 2026, `app/build/outputs/logs/manifest-merger-debug-report.txt`) carries it
+because `org.maplibre.gl:android-sdk` (the offline map renderer) declares it, as does Google's
+`transport-backend-cct`; `ACCESS_NETWORK_STATE` comes from MapLibre and `play-services-nearby`.
+`DownloadManager` also requires the caller to hold `INTERNET` for the one optional model
+download above. MapLibre is only ever given `.mbtiles` files; no tile server is configured.
+
+**Google's logging transport.** The dependency tree (`./gradlew :app:dependencyInsight
+--dependency com.google.android.datatransport --configuration debugRuntimeClasspath`) contains
+`com.google.android.datatransport:transport-{api,runtime,backend-cct}` — Google's "Firelog"
+event transport — pulled in directly by `play-services-code-scanner` (the QR scanner),
+`com.google.mlkit:common`, `vision-common` and `genai-prompt` (Gemini Nano). It is how ML Kit
+and the Code Scanner report their own usage to Google when Play services is present; Farhop
+itself never calls it. It is **not excluded** from the build: those libraries reference it
+from their start-up code, so an `exclude group` would compile but could crash the QR scanner
+and the AI tier A on first use, and that cannot be verified without a phone. The honest fix,
+when the owner wants it, is to drop the Code Scanner for the ZXing scanner already in the APK
+(`com.google.zxing:core`) and make Gemini Nano optional; then all four libraries, and the
+transport with them, leave the build. Until then this is the one Google component in Farhop
+that can talk to Google on its own.
+
 ## What is deliberately not here yet
 
 - PRoPHET tie-breaking between relays and multi-bundle fragmentation (>24 KB payloads)
@@ -125,6 +164,8 @@ private identification), with the raw cited notes in `research_notes/`.
 - AI answers while the helper's Farhop is closed (AICore does not allow it), or a helper queue that survives a restart
 - A bundled speech model (whisper.cpp or similar) for phones without on-device recognition
 - Raw Wi-Fi Direct / RFCOMM transports (the `Transport` interface is ready for them)
+- **Codec2 / very-low-bitrate voice over BLE L2CAP** — *later*, by the owner's decision (30 Oct 2026). Push-to-talk stays Opus at ~24 kbps over Nearby links; low-bitrate voice notes (Opus 6–8 kbps) and a Codec2 path for BLE-only links are on the "Later" list in `docs/feature-research-2026-10.md`, not in progress.
+- **Phone-to-phone AI model sharing** (`ai/ModelShare.kt`): written on the owner's other machine (`D:arhop`), never committed; see `WORKLOG.md`.
 
 ## Build
 

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -156,7 +157,10 @@ class MeshService : Service() {
                     } else if (!face.enabled && container.micServiceReady.value) {
                         startForegroundCompat(buildServiceNotification(face), withMic = false)
                         container.micServiceReady.value = false
-                    } else {
+                    } else if (Build.VERSION.SDK_INT < 33 ||
+                        ContextCompat.checkSelfPermission(this@MeshService, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        // Without POST_NOTIFICATIONS the foreground notification stays as it was.
                         NotificationManagerCompat.from(this@MeshService).notify(NOTIF_ID, buildServiceNotification(face))
                     }
                 }

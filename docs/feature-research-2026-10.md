@@ -72,6 +72,7 @@ Each layer runs when available, and the best one wins:
 - **Change:** Opus at 6–8 kbps (configurable in MediaCodec) instead of about 24 kbps for *voice notes*. Live push-to-talk keeps its quality.
 - **Result:** a 60 s note shrinks from about 180 KB to about 50 KB, so it fits multi-hop delay-tolerant delivery over Bluetooth.
 - **Background:** `research_notes/low_bitrate_voice.md` already covers this.
+- **Status (owner, 30 Oct 2026): Later.** Neither the 6–8 kbps Opus notes nor the Codec2 (700 bps–3.2 kbps) voice path over BLE L2CAP from the research notes is in scope now. Nothing is being built; push-to-talk stays Opus ~24 kbps. Revisit after the routing papers.
 - **Optional:** a smart node in range transcribes notes for Android 10–12 phones (the "transcription as a mesh service" idea).
 
 ### 6. Offline translation of messages — Impact ★★★, Effort S

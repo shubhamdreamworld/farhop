@@ -1,6 +1,6 @@
 # Farhop — work log (handoff notes)
 
-Last updated: 2026-10-25 (end of day). Written so another agent or Claude account can take over mid-task.
+Last updated: 2026-10-30 (clone E:\meeraventures\apps\farhop on the 16 GB PC; see "30 Oct 2026" below). Before that 2026-10-25 (end of day). Written so another agent or Claude account can take over mid-task.
 Read this first, then `README.md`, `docs/feature-research-2026-10.md` and `docs/research-mode.md`.
 
 ## What Farhop is
@@ -22,7 +22,7 @@ and tiered on-device AI over the mesh.
 ## Build and test
 
 ```
-JAVA_HOME=/d/tools/jdk17 ./gradlew :app:testDebugUnitTest              # 110 unit tests, all passing
+JAVA_HOME=/d/tools/jdk17 ./gradlew :app:testDebugUnitTest              # 143 unit tests, all passing (30 Oct 2026)
 JAVA_HOME=/d/tools/jdk17 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
@@ -74,6 +74,45 @@ Internet-free model install, started after the owner's "all communication should
 - `ai/LocalModel.kt`: `LocalModelSpec.bytes` + `sha256` (the published files), `identify()`, `byName()`, public `fileOf()`, `install(input, total, expected)` (copy + SHA-256, keeps only a known file), `importFrom(uri)`, an `installing` progress flow, downloads also verified by SHA-256, `sha256Hex()`.
 - `ai/ModelShare.kt` (new, untracked): offer → accept → both phones `nearby.pause()` → a separate `P2P_POINT_TO_POINT` + `ConnectionType.DISRUPTIVE` link on the service `app.farhop.model.v1` (endpoint names = 16 hex of SHA-256(token, "S"/"R"), strangers rejected) → one FILE payload → the receiver hashes it and installs only the exact known file → "ok"/"bad" back → `nearby.resume()`. Stall watchdog 90 s, link timeout 60 s.
 - **Not done yet:** the wiring in `AppContainer` (`val modelShare by lazy { ModelShare(app, scope, nearby, localModel) { engine } }`, plus `e.modelOffers.collect { modelShare.onEvent(it) }` in `engineLazy`); the UI (Settings → AI: "Import model file" with `ActivityResultContracts.OpenDocument` and `ownActivityInFront = true`; "Share model with a nearby friend" with a picker of linked mutual friends; a progress line; a global offer dialog in `FarhopApp`, because the Motorola's AI card hides the model section); unit tests (`identify`, `tag`, a `ModelOffer` CBOR round trip, a refused unknown file); an instrumented `ModelShareTest`; docs (protocol.md v2.4, README).
+
+
+## 30 Oct 2026 — database safety, internet audit, docs (this PC, no phone)
+
+Done on the `E:\meeraventures\apps\farhop` clone (committed locally, not pushed; no keystore here,
+so only a debug APK was built). See `CHANGELOG.md`.
+
+- **Data-loss fix.** `MeshDatabase.build` asked for `fallbackToDestructiveMigration(dropAllTables =
+  true)`: the next schema change without an auto-migration would have wiped contacts, keys and
+  messages on every phone. Removed. Schemas 1–8 were already frozen in `app/schemas/`; 3→8 are
+  auto-migrations; `MeshDatabase.MIGRATIONS` holds hand-written ones from now on. Only schemas 1
+  and 2 (dev phones, 15 Oct, before 0.1.0 shipped at schema 5) keep a scoped
+  `fallbackToDestructiveMigrationFrom(true, 1, 2)`. Tests: `MeshDatabaseSchemaTest` (unit, 4) and
+  `MigrationTest` (androidTest, `room-testing`, schemas served as test assets) — **run
+  `:app:connectedDebugAndroidTest` on a phone once**; it has not run here.
+- **Lint:** 0 errors now (two `MissingPermission` errors fixed with explicit checks in
+  `MeshService` and `NetworkDoctor`); 55 warnings, 7 hints remain.
+- **Merged manifest / internet:** `INTERNET` comes from MapLibre and Google's
+  `transport-backend-cct`, `ACCESS_NETWORK_STATE` from MapLibre and `play-services-nearby`. The
+  Firelog transport (`com.google.android.datatransport:*`) is a direct dependency of
+  `play-services-code-scanner`, `mlkit:common`, `vision-common` and `genai-prompt`. **Not
+  excluded** (ML Kit start-up references it; a crash in the QR scanner or tier A could not be
+  checked without a phone). Written up in README "What touches the internet"; the owner decides
+  whether to replace the Code Scanner with ZXing (already in the APK) and make Gemini Nano
+  optional, which would remove it.
+- **`ai/ModelShare.kt` is NOT here.** The phone-to-phone model sharing described under
+  "Uncommitted work in progress" above (ModelShare.kt, the `MODEL_OFFER`/`MODEL_ACCEPT` kinds in
+  `Wire.kt`, `NearbyTransport.pause()/resume()`, the `LocalModel.install/importFrom` changes) was
+  never committed and exists only in the working tree on the owner's other machine (`D:\farhop`).
+  It was deliberately **not re-implemented** here, to avoid two diverging versions: commit it
+  there first, then pull.
+- **Codec2 / low-bitrate voice over BLE L2CAP: Later** (owner's decision, 30 Oct). Marked in
+  README "What is deliberately not here yet" and in `docs/feature-research-2026-10.md` #5.
+- **Hindi BPE (item 1 below):** looked at again. "िजिटल" loses its consonant because the engine
+  dropped the whole token that carried "ड" — the byte is absent from the output, so no decoder
+  can put it back; `ByteLevel.repair` is correct for what it receives. Left as is. A model-side
+  fix (a different `.task` build or a repetition/temperature setting) is the only route.
+- **README "What touches the internet"** written from the merged manifest and the code (item 6
+  below), without the airplane-mode citation: that run has not happened.
 
 ## To do next (tomorrow), in this order
 

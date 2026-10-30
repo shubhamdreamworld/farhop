@@ -243,6 +243,10 @@ class NetworkDoctor(
         if (Build.VERSION.SDK_INT >= 33 || triedEnableBluetooth) return
         val adapter = bluetooth ?: return
         if (missingPermissions().isNotEmpty()) return
+        // Android 12: BLUETOOTH_CONNECT is the permission enable() checks (lint wants it named here).
+        if (Build.VERSION.SDK_INT >= 31 &&
+            ContextCompat.checkSelfPermission(app, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) return
         triedEnableBluetooth = true
         @Suppress("DEPRECATION")
         runCatching { adapter.enable() }
