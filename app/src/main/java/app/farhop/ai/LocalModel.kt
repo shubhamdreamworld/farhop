@@ -31,18 +31,23 @@ import kotlin.coroutines.resumeWithException
  * Gemma 3 1B translates Hindi better, but it is gated on Hugging Face (a sign-in and accepting the
  * Gemma Terms of Use are needed to fetch it), so Farhop cannot download it by itself.
  */
-enum class LocalModelSpec(val label: String, val detail: String, val file: String, val url: String, val mb: Int, val licence: String) {
+enum class LocalModelSpec(val label: String, val detail: String, val file: String, val url: String, val mb: Int, val licence: String,
+    /** The exact published file (Hugging Face's LFS size and SHA-256, checked 2026-10-25): imports and copies from friends must match. */
+    val bytes: Long, val sha256: String,
+) {
     QWEN_1_5B(
         "Qwen2.5 1.5B", "Better translations · needs about 2 GB of free memory",
         "qwen2.5-1.5b-instruct-q8.task",
         "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
         1524, "Apache-2.0",
+        1_597_913_616L, "8d867a7c93a6acf2892f08e0174e2f6f351ad256b7e3cfb6d6cd9c89794b42e0",
     ),
     QWEN_0_5B(
         "Qwen2.5 0.5B", "A third of the size, about twice as fast, rougher translations",
         "qwen2.5-0.5b-instruct-q8.task",
         "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
         521, "Apache-2.0",
+        546_660_344L, "e608953f169aeb1bd7b9155fec2559825e08453fc209b84eda3a781ed0452fd2",
     );
 
     companion object {
@@ -54,6 +59,9 @@ enum class LocalModelSpec(val label: String, val detail: String, val file: Strin
          */
         val DEFAULT = QWEN_1_5B
         fun of(name: String?) = entries.firstOrNull { it.name == name } ?: DEFAULT
+        /** The known model a file of [bytes] and [sha256] is, or null: Farhop installs nothing else. */
+        fun identify(bytes: Long, sha256: String): LocalModelSpec? = entries.firstOrNull { it.bytes == bytes && it.sha256.equals(sha256, ignoreCase = true) }
+        fun byName(name: String?): LocalModelSpec? = entries.firstOrNull { it.name == name }
     }
 }
 
@@ -92,7 +100,8 @@ class LocalModel(context: Context, private val scope: CoroutineScope) : AiModel 
     private var running: Job? = null
 
     private val dir get() = File(app.getExternalFilesDir(null), "models").apply { mkdirs() }
-    private fun fileOf(s: LocalModelSpec) = File(dir, s.file)
+    /** Where [s] lives once installed (the share sender reads it from here). */
+    fun fileOf(s: LocalModelSpec) = File(dir, s.file)
 
     init { refresh() }
 
@@ -158,6 +167,68 @@ class LocalModel(context: Context, private val scope: CoroutineScope) : AiModel 
         }
     }
 
+    // ---- installing without the internet: a file the user picks, or a friend's copy -------------
+
+    private val _installing = MutableStateFlow<Float?>(null)
+    /** 0..1 while a picked file is being copied in and checked; null otherwise. */
+    val installing: StateFlow<Float?> = _installing
+
+    /** Why an import or a copy was refused, in words for the screen. */
+    class Refused(message: String) : Exception(message)
+
+    /**
+     * Copies [input] into the models folder while hashing it, and keeps it only if it is exactly
+     * one of the known files ([LocalModelSpec.identify]) — and [expected], when given. Anything else
+     * is deleted. [total] (when known) drives [onProgress] 0..1.
+     */
+    suspend fun install(input: java.io.InputStream, total: Long, expected: LocalModelSpec? = null, onProgress: (Float) -> Unit = {}): LocalModelSpec = withContext(Dispatchers.IO) {
+        val tmp = File(dir, "incoming-${System.nanoTime()}.part")
+        try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            var n = 0L
+            val limit = LocalModelSpec.entries.maxOf { it.bytes }
+            input.use { ins ->
+                tmp.outputStream().buffered(1 shl 20).use { out ->
+                    val buf = ByteArray(1 shl 20)
+                    var lastShown = -1
+                    while (true) {
+                        val r = ins.read(buf)
+                        if (r < 0) break
+                        n += r
+                        if (n > limit) throw Refused("This is not one of Farhop's models (too big).")
+                        md.update(buf, 0, r); out.write(buf, 0, r)
+                        if (total > 0) { val pct = (n * 100 / total).toInt(); if (pct != lastShown) { lastShown = pct; onProgress(n.toFloat() / total) } }
+                    }
+                }
+            }
+            val hex = md.digest().joinToString("") { "%02x".format(it) }
+            val spec = LocalModelSpec.identify(n, hex)
+                ?: throw Refused("This file is not one of Farhop's models (${n / 1_048_576} MB, a different checksum). Only ${LocalModelSpec.entries.joinToString(" or ") { it.label }} can be added.")
+            if (expected != null && spec != expected) throw Refused("Expected ${expected.label}, got ${spec.label}.")
+            if (spec == _spec.value) unload()
+            val dest = fileOf(spec)
+            dest.delete()
+            check(tmp.renameTo(dest)) { "could not move the model into place" }
+            MeshLog.d("model installed without download: ${spec.label} (${n / 1_048_576} MB, SHA-256 checked)")
+            spec
+        } finally {
+            tmp.delete()
+            refresh()
+        }
+    }
+
+    /** Settings → "Import model file": a `.task` file the user picked (from a USB stick, a card, a file a friend sent). */
+    suspend fun importFrom(uri: Uri): Result<LocalModelSpec> = runCatching {
+        val cr = app.contentResolver
+        val total = runCatching { cr.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+        if (total > 0 && LocalModelSpec.entries.none { it.bytes == total }) throw Refused("This file is not one of Farhop's models (${total / 1_048_576} MB). Only ${LocalModelSpec.entries.joinToString(" or ") { "${it.label} (${it.mb} MB)" }} can be added.")
+        val input = cr.openInputStream(uri) ?: throw Refused("Could not open that file.")
+        _installing.value = 0f
+        try {
+            install(input, total) { _installing.value = it }.also { choose(it) }
+        } finally { _installing.value = null }
+    }
+
     @Volatile private var watching = false
     private fun watchDownload() {
         if (watching) return
@@ -181,7 +252,13 @@ class LocalModel(context: Context, private val scope: CoroutineScope) : AiModel 
                     _progress.value = done.toFloat() / total
                     if (st == DownloadManager.STATUS_SUCCESSFUL) {
                         val name = prefs.getString(KEY_DOWNLOAD_FILE, null) ?: _spec.value.file
-                        File(dir, "$name.part").renameTo(File(dir, name))
+                        val part = File(dir, "$name.part")
+                        val want = LocalModelSpec.entries.firstOrNull { it.file == name }
+                        // The same check as an import or a friend's copy: only the published file is kept.
+                        if (want != null && (part.length() != want.bytes || !sha256Hex(part).equals(want.sha256, true))) {
+                            MeshLog.w("model download does not match the published file; deleted")
+                            part.delete()
+                        } else part.renameTo(File(dir, name))
                         prefs.edit { remove(KEY_DOWNLOAD) }
                         MeshLog.d("model downloaded: $name (${File(dir, name).length() / 1_048_576} MB)")
                         break
@@ -288,4 +365,11 @@ class LocalModel(context: Context, private val scope: CoroutineScope) : AiModel 
         private const val KEY_DOWNLOAD = "download_id"
         private const val KEY_DOWNLOAD_FILE = "download_file"
     }
+}
+
+/** SHA-256 of a file, lower-case hex (a 1.5 GB model takes about ten seconds on a mid-range phone). */
+fun sha256Hex(f: File): String {
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    f.inputStream().use { ins -> val buf = ByteArray(1 shl 20); while (true) { val r = ins.read(buf); if (r < 0) break; md.update(buf, 0, r) } }
+    return md.digest().joinToString("") { "%02x".format(it) }
 }

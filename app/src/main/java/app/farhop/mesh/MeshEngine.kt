@@ -104,6 +104,9 @@ data class LinkInfo(
     val friend: Boolean = false,
 )
 
+/** A model-file offer ([BundleKind.MODEL_OFFER]) or its answer ([BundleKind.MODEL_ACCEPT]) from a mutual friend. */
+data class ModelOfferEvent(val from: String, val fromName: String, val kind: Int, val offer: app.farhop.protocol.ModelOffer)
+
 object IncomingKind {
     const val MESSAGE = 0
     const val REQUEST = 1
@@ -256,6 +259,10 @@ class MeshEngine(
     /** Answers from friends' on-device AI: (their node id, the job with its result or error). */
     private val _aiResponses = MutableSharedFlow<Pair<String, app.farhop.protocol.AiJob>>(extraBufferCapacity = 32)
     val aiResponses: SharedFlow<Pair<String, app.farhop.protocol.AiJob>> = _aiResponses
+
+    /** Model-file offers and acceptances from mutual friends: (their node id, their name, kind, offer). */
+    private val _modelOffers = MutableSharedFlow<ModelOfferEvent>(extraBufferCapacity = 8)
+    val modelOffers: SharedFlow<ModelOfferEvent> = _modelOffers
 
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val errors: SharedFlow<String> = _errors
@@ -1337,6 +1344,11 @@ class MeshEngine(
                 if (!aiAllowed(existing)) return
                 payload.ai?.let { _aiResponses.tryEmit(senderId to it) }
             }
+            BundleKind.MODEL_OFFER, BundleKind.MODEL_ACCEPT -> {
+                // Mutual friends only, like AI jobs: nobody else can start a copy link with this phone.
+                if (!aiAllowed(existing)) { MeshLog.w("model offer from non-friend ${MeshLog.short(senderId)} dropped"); return }
+                payload.model?.let { _modelOffers.tryEmit(ModelOfferEvent(senderId, existing!!.name, bundle.h.kind, it)) }
+            }
             BundleKind.ACK -> {
                 // Only the bundle's destination can mark it delivered.
                 val acked = payload.ackOf?.toHex() ?: return
@@ -1673,6 +1685,17 @@ class MeshEngine(
         val c = db.contacts().get(contactId)?.takeIf { aiAllowed(it) } ?: return false
         val settings = settingsRepo.current()
         val b = seal(me, c.target(), kind, Payload(senderSignPub = me.signPub, senderName = me.name, ai = job), settings, copies = 1, ttlMillis = AI_TTL_MS) ?: return false
+        storeBundle(b, BundleOrigin.LOCAL, receivedFrom = null)
+        post { pushToAllLinks() }
+        return true
+    }
+
+    /** A model offer or acceptance for a mutual friend: one copy, short-lived (both phones are side by side). */
+    suspend fun sendModelOffer(contactId: String, kind: Int, offer: app.farhop.protocol.ModelOffer): Boolean {
+        val me = identityStore.current ?: return false
+        val c = db.contacts().get(contactId)?.takeIf { aiAllowed(it) } ?: return false
+        val settings = settingsRepo.current()
+        val b = seal(me, c.target(), kind, Payload(senderSignPub = me.signPub, senderName = me.name, model = offer), settings, copies = 1, ttlMillis = MODEL_OFFER_TTL_MS) ?: return false
         storeBundle(b, BundleOrigin.LOCAL, receivedFrom = null)
         post { pushToAllLinks() }
         return true
@@ -2109,6 +2132,8 @@ class MeshEngine(
         private const val CONTROL_COPIES = 2
         /** An AI request waits this long for the helper to open Farhop. */
         const val AI_TTL_MS = 6L * 60 * 60 * 1000
+        /** A model offer is for a friend standing next to you; an old one means nothing. */
+        const val MODEL_OFFER_TTL_MS = 10L * 60 * 1000
         private const val REPROBE_REPLY_GAP_MS = 3_000L
         /** How long an unidentified, non-relay link may wait for the peer to recognise us. */
         private const val HANDSHAKE_GRACE_MS = 6_000L

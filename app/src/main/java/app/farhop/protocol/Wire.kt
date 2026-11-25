@@ -117,11 +117,15 @@ object BundleKind {
     const val AI_REQUEST = 17
     /** The answer to an [AI_REQUEST]. */
     const val AI_RESPONSE = 18
+    /** "I can give you this AI model file, phone to phone": a [ModelOffer] with a one-time token. */
+    const val MODEL_OFFER = 19
+    /** "Yes, send it" (or `decline`), echoing the offer's token. The file then goes over a separate Wi-Fi link. */
+    const val MODEL_ACCEPT = 20
 
     /** Relay and delivery order (lower first), after the spec's Emergency > Audio > Text > Media. */
     fun priority(kind: Int): Int = when (kind) {
         SOS -> 0
-        ACK, REQUEST, ACCEPT, DELETE -> 1
+        ACK, REQUEST, ACCEPT, DELETE, MODEL_OFFER, MODEL_ACCEPT -> 1
         TEXT, STATUS, WAYPOINT, GROUP_TEXT, GROUP_INVITE, GROUP_LEAVE, CHANNEL, AI_REQUEST, AI_RESPONSE -> 2
         MEDIA_META -> 2
         else -> 3
@@ -321,6 +325,8 @@ data class Payload(
     val waypoint: Waypoint? = null,
     /** AI_REQUEST / AI_RESPONSE: the job and, in a response, its answer. */
     val ai: AiJob? = null,
+    /** MODEL_OFFER / MODEL_ACCEPT: which model file, and the token that opens the copy link. */
+    val model: ModelOffer? = null,
     /** CHANNEL (inside the channel ciphertext): nothing extra; `text` carries the message. */
 )
 
@@ -507,3 +513,18 @@ class AiJob(
             AiJob(job.id, job.task, "", job.target, result, error, model, ms, tier, waitedMs)
     }
 }
+
+/**
+ * A friend offers one of Farhop's known model files (by [spec], an enum name), or accepts one.
+ * The receiver checks the file against its OWN table of sizes and SHA-256 hashes, never against
+ * [bytes] or [sha256] here, so a friend can only ever hand over the exact published file.
+ * [token] (16 random bytes, inside the sealed bundle) names both ends of the copy link.
+ */
+@Serializable
+class ModelOffer(
+    val spec: String,
+    val bytes: Long,
+    @ByteString val sha256: ByteArray,
+    @ByteString val token: ByteArray,
+    val decline: Boolean = false,
+)

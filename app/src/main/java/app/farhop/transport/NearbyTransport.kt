@@ -94,6 +94,7 @@ class NearbyTransport(
         .build()
 
     override fun start(localName: String) {
+        if (paused) { this.localName = localName; runAfterPause = true; return }
         if (_state.value == TransportState.RUNNING || _state.value == TransportState.STARTING) return
         this.localName = localName
         _state.value = TransportState.STARTING
@@ -145,11 +146,13 @@ class NearbyTransport(
 
     override fun setDiscovery(enabled: Boolean) {
         wantDiscovery = enabled
+        if (paused) return
         if (_state.value != TransportState.RUNNING) return
         if (enabled) startDiscovery() else stopDiscovery()
     }
 
     override fun rotateName(localName: String) {
+        if (paused) { this.localName = localName; return }
         if (_state.value != TransportState.RUNNING || localName == this.localName) return
         this.localName = localName
         client.stopAdvertising()
@@ -159,6 +162,7 @@ class NearbyTransport(
     override fun setLowPower(enabled: Boolean) {
         if (lowPower == enabled) return
         lowPower = enabled
+        if (paused) return
         if (_state.value != TransportState.RUNNING) return
         // Options are fixed at start time, so restart the cheap parts; links stay up.
         client.stopAdvertising()
@@ -178,6 +182,7 @@ class NearbyTransport(
     }
 
     override fun restartRadio() {
+        if (paused) return
         if (_state.value == TransportState.STOPPED) return
         MeshLog.d("radio restart")
         client.stopAdvertising()
@@ -192,6 +197,7 @@ class NearbyTransport(
     }
 
     override fun stop() {
+        if (paused) { runAfterPause = false; return }
         retryJobs.values.forEach { it.cancel() }
         connectWatch.values.forEach { it.cancel() }; connectWatch.clear()
         retryJobs.clear()
@@ -205,6 +211,7 @@ class NearbyTransport(
     }
 
     override fun connect(endpointId: String) {
+        if (paused) return
         val ep = _endpoints.value[endpointId] ?: return
         if (ep.state != LinkState.FOUND) return
         setState(endpointId, LinkState.CONNECTING)
@@ -271,6 +278,38 @@ class NearbyTransport(
         client.sendPayload(endpointId, payload)
             .addOnFailureListener { e -> MeshLog.w("sendPayload failed: ${statusOf(e)}"); inbox.trySend(TransportEvent.SendFailed(endpointId, payload.id)) }
         return payload.id
+    }
+
+    @Volatile private var paused = false
+    @Volatile private var runAfterPause = false
+
+    /**
+     * Lends the radio to a one-off session that needs another Nearby strategy (a model-file copy
+     * over Wi-Fi, [app.farhop.ai.ModelShare]): Nearby runs one strategy per app at a time. Links drop
+     * (the engine hears Disconnected), advertising and discovery stop, and every call is ignored
+     * until [resume], which starts the mesh again if it was running.
+     */
+    fun pause() {
+        if (paused) return
+        runAfterPause = _state.value != TransportState.STOPPED
+        val linked = _endpoints.value.values.filter { it.state != LinkState.FOUND }.map { it.id }
+        retryJobs.values.forEach { it.cancel() }; retryJobs.clear()
+        connectWatch.values.forEach { it.cancel() }; connectWatch.clear()
+        attempts.clear()
+        runCatching { client.stopAdvertising(); client.stopDiscovery(); client.stopAllEndpoints() }
+        paused = true
+        _discovering.value = false
+        _endpoints.value = emptyMap()
+        _state.value = TransportState.STOPPED
+        linked.forEach { inbox.trySend(TransportEvent.Disconnected(it)) }
+        MeshLog.d("mesh radio lent out (was running: $runAfterPause)")
+    }
+
+    fun resume() {
+        if (!paused) return
+        paused = false
+        MeshLog.d("mesh radio back")
+        if (runAfterPause && localName.isNotEmpty()) start(localName)
     }
 
     // ---- callbacks ----------------------------------------------------------
