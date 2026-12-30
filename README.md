@@ -225,3 +225,7 @@ docs/
 ├── protocol.md
 └── security.md
 ```
+
+## Licence
+
+Meera Ventures' own code is under the MIT License (see LICENSE). Libraries it uses keep their own licences.
