@@ -1,6 +1,6 @@
 # Farhop — work log (handoff notes)
 
-Last updated: 2026-10-30 (clone E:\meeraventures\apps\farhop on the 16 GB PC; see "30 Oct 2026" below). Before that 2026-10-25 (end of day). Written so another agent or Claude account can take over mid-task.
+Last updated: 2026-10-30 (clone E:\meeraventures\apps\farhop on the 16 GB PC; see "30 Oct 2026" below). Before that 2026-10-25 (end of day). Written so someone else can take over mid-task.
 Read this first, then `README.md`, `docs/feature-research-2026-10.md` and `docs/research-mode.md`.
 
 ## What Farhop is
